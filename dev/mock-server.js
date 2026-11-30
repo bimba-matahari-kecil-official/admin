@@ -868,6 +868,90 @@ actions['anak.enroll'] = data => {
   if (!bills.some(b => b.anakId === c.id && b.periode === PERIOD && b.status !== 'ditolak')) addBillFor(e, PERIOD);
   return { ok: true, enrollment: enrollDetail(e) };
 };
+function childSchedulePayload(c, e) {
+  const pkg = pkgById(e.paketId);
+  const t = teacherById(e.pengajarId);
+  const ownIds = slotIdsOf(e);
+  const takenAll = slots.filter(slotTaken);
+  const rowOf = s => ({
+    id: s.id, paketId: s.paketId, pengajarId: s.pengajarId, pengajarNama: teacherName(s.pengajarId),
+    hari: s.hari, jamMulai: s.jamMulai, jamSelesai: s.jamSelesai, kuota: Number(s.kuota || 1),
+    status: slotTaken(s) ? 'terisi' : (s.status === 'nonaktif' ? 'nonaktif' : 'tersedia')
+  });
+  const byTime = (a, b) => HARI.indexOf(a.hari) - HARI.indexOf(b.hari) || String(a.jamMulai).localeCompare(String(b.jamMulai));
+  const current = ownIds.map(slotById).filter(Boolean).map(rowOf).sort(byTime);
+  const available = slots.filter(s =>
+    s.paketId === e.paketId && s.pengajarId === e.pengajarId &&
+    !slotTaken(s) && s.status !== 'nonaktif' && !ownIds.includes(s.id) &&
+    !takenAll.some(o => o.id !== s.id && o.pengajarId === s.pengajarId && slotOverlaps(o, s))
+  ).map(rowOf).sort(byTime);
+  return {
+    child: { id: c.id, nama: c.nama },
+    enrollment: {
+      id: e.id, paketId: e.paketId, paketNama: pkg ? pkg.nama : '',
+      pengajarId: e.pengajarId, pengajarNama: t ? t.nama : '',
+      jadwalTeks: current.map(s => s.hari + ', ' + s.jamMulai + '–' + s.jamSelesai).join(' · ')
+    },
+    maxSesi: maxSesiPendaftaran(), slots: current, available
+  };
+}
+actions['anak.jadwal'] = data => {
+  const c = childById(data.anakId);
+  if (!c) throw apiError('Data anak tidak ditemukan.', 'NOT_FOUND');
+  const e = enrollments.find(x => x.anakId === c.id && x.status === 'aktif');
+  if (!e) throw apiError('Anak belum memiliki paket aktif. Atur paket terlebih dahulu.', 'NOT_FOUND');
+  return childSchedulePayload(c, e);
+};
+actions['anak.slotAdd'] = data => {
+  const c = childById(data.anakId);
+  if (!c) throw apiError('Data anak tidak ditemukan.', 'NOT_FOUND');
+  const e = enrollments.find(x => x.anakId === c.id && x.status === 'aktif');
+  if (!e) throw apiError('Anak belum memiliki paket aktif.', 'NOT_FOUND');
+  const s = slotById(data.slotId);
+  if (!s) throw apiError('Jadwal tidak ditemukan.', 'NOT_FOUND');
+  if (s.paketId !== e.paketId) throw apiError('Jadwal harus memakai paket yang sama dengan paket anak.', 'VALIDATION');
+  if (s.pengajarId !== e.pengajarId) throw apiError('Jadwal memakai pengajar berbeda. Gunakan Pindahkan kelas untuk mengganti pengajar.', 'VALIDATION');
+  if (slotTaken(s)) throw apiError('Jadwal sudah diisi siswa lain. Pilih jadwal lain.', 'SLOT_TAKEN');
+  if (s.status === 'nonaktif') throw apiError('Jadwal sedang nonaktif.', 'CONFLICT');
+  const ownIds = slotIdsOf(e);
+  if (ownIds.includes(s.id)) throw apiError('Jadwal ini sudah terpasang pada anak.', 'DUPLICATE');
+  if (ownIds.length >= maxSesiPendaftaran()) throw apiError('Batas ' + maxSesiPendaftaran() + ' sesi per pendaftaran sudah tercapai. Ubah batas sesi di Pengaturan bila perlu.', 'VALIDATION');
+  ownIds.map(slotById).filter(Boolean).forEach(sib => {
+    if (slotOverlaps(sib, s)) {
+      throw apiError('Jadwal ' + s.hari + ' ' + s.jamMulai + '–' + s.jamSelesai +
+        ' bertabrakan dengan sesi lain anak ini (' + sib.hari + ' ' + sib.jamMulai + '–' + sib.jamSelesai + '). Pilih jam berbeda.', 'SESSION_OVERLAP');
+    }
+  });
+  const clash = slots.filter(slotTaken).filter(o => !ownIds.includes(o.id) && o.pengajarId === s.pengajarId && slotOverlaps(o, s))[0];
+  if (clash) {
+    const clashPkg = pkgById(clash.paketId);
+    throw apiError('Jadwal ' + s.hari + ' ' + s.jamMulai + '–' + s.jamSelesai + ' bentrok: ' +
+      teacherName(s.pengajarId) + ' sudah mengajar paket ' + (clashPkg ? clashPkg.nama : 'lain') + ' pada ' +
+      clash.hari + ' ' + clash.jamMulai + '–' + clash.jamSelesai + '.', 'SLOT_TAKEN');
+  }
+  s.status = 'terisi';
+  s.anakId = c.id;
+  e.slotIds = ownIds.concat([s.id]).join(',');
+  e.slotId = ownIds[0];
+  e.updatedAt = new Date().toISOString();
+  return { ok: true, jadwalDitambah: s.hari + ' ' + s.jamMulai + '–' + s.jamSelesai };
+};
+actions['anak.slotRemove'] = data => {
+  const c = childById(data.anakId);
+  if (!c) throw apiError('Data anak tidak ditemukan.', 'NOT_FOUND');
+  const e = enrollments.find(x => x.anakId === c.id && x.status === 'aktif');
+  if (!e) throw apiError('Anak belum memiliki paket aktif.', 'NOT_FOUND');
+  const slotId = String(data.slotId || '');
+  const ownIds = slotIdsOf(e);
+  if (!ownIds.includes(slotId)) throw apiError('Jadwal tidak termasuk dalam paket anak ini.', 'NOT_FOUND');
+  if (ownIds.length <= 1) throw apiError('Minimal satu jadwal harus tersisa. Untuk mengakhiri paket, nonaktifkan pendaftaran.', 'CONFLICT');
+  const s = slotById(slotId);
+  if (s && String(s.anakId || '') === c.id) { s.status = 'tersedia'; s.anakId = ''; }
+  e.slotIds = ownIds.filter(id => id !== slotId).join(',');
+  e.slotId = ownIds.filter(id => id !== slotId)[0];
+  e.updatedAt = new Date().toISOString();
+  return { ok: true, jadwalDilepas: s ? s.hari + ' ' + s.jamMulai + '–' + s.jamSelesai : '' };
+};
 actions['guru.list'] = () => ({
   teachers: teachers.map(t => {
     const u = userById(t.userId) || {};
@@ -1613,15 +1697,20 @@ actions['guru.students'] = (data, user) => {
 actions['guru.slots'] = (data, user) => {
   const t = teacherForUser(user);
   if (!t) throw apiError('Data pengajar tidak ditemukan.', 'NOT_FOUND');
+  const takenAll = slots.filter(slotTaken);
   const list = slots.filter(s => s.pengajarId === t.id).map(s => {
     const p = pkgById(s.paketId);
     const c = s.anakId ? childById(s.anakId) : null;
-    const taken = s.status === 'terisi' || !!s.anakId;
+    const taken = slotTaken(s);
+    const clash = taken ? null : takenAll.filter(o => o.id !== s.id && o.pengajarId === s.pengajarId && slotOverlaps(o, s))[0];
+    const clashPkg = clash ? pkgById(clash.paketId) : null;
     return {
       id: s.id, paketNama: p ? p.nama : '', hari: s.hari,
       jamMulai: s.jamMulai, jamSelesai: s.jamSelesai,
-      status: taken ? 'terisi' : (s.status === 'nonaktif' ? 'nonaktif' : 'tersedia'),
-      anakNama: c ? c.nama : ''
+      status: taken ? 'terisi' : (s.status === 'nonaktif' ? 'nonaktif' : (clash ? 'terisi' : 'tersedia')),
+      terisi: taken,
+      anakNama: c ? c.nama : '',
+      bentrok: !!clash, bentrokPaket: clashPkg ? clashPkg.nama : ''
     };
   }).sort((a, b) => HARI.indexOf(a.hari) - HARI.indexOf(b.hari) || String(a.jamMulai).localeCompare(String(b.jamMulai)));
   return { teacher: { nama: t.nama, area: joinAreas(t.area) }, slots: list };
