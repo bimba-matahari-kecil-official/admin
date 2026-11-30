@@ -1086,6 +1086,7 @@ body.printing { background: #fff; }
 .rapor-sign .sign-space { height: 58px; display: flex; align-items: flex-end; justify-content: center; margin: 4px 0 2px; }
 .rapor-sign img { max-height: 52px; max-width: 150px; object-fit: contain; }
 .rapor-sign .sign-name { border-top: 1px solid #999; padding-top: 3px; font-weight: 700; }
+.rapor-sign .sign-role { font-size: 7pt; color: #777; font-weight: 500; margin-top: 1px; }
 .rapor-foot { margin-top: 12px; display: flex; justify-content: space-between; font-size: 6.8pt; color: #888; border-top: 1px solid #ddd; padding-top: 5px; }
 .rapor-photos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
 .rapor-photos .rp-item { aspect-ratio: 4 / 3; border: 1px solid #ddd; border-radius: 4px; overflow: hidden; }
