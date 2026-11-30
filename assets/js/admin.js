@@ -152,7 +152,7 @@
           '<td>' + ui.statusBadge(c.status || 'aktif') + '</td>' +
           '<td><div class="cell-actions">' +
             '<button type="button" class="icon-btn" title="Edit" data-edit="' + ui.attr(c.id) + '">' + ui.icon('pencil', 15) + '</button>' +
-            '<button type="button" class="icon-btn" title="Atur paket" data-enroll="' + ui.attr(c.id) + '">' + ui.icon('book', 15) + '</button>' +
+            '<button type="button" class="icon-btn" title="' + (c.enrollmentId ? 'Kelola jadwal & paket' : 'Atur paket') + '" data-enroll="' + ui.attr(c.id) + '">' + ui.icon(c.enrollmentId ? 'calendar' : 'book', 15) + '</button>' +
             (c.ortuPhone ? '<a class="icon-btn" title="WhatsApp orang tua" href="' + ui.attr(ui.waLink(c.ortuPhone, 'Halo Bapak/Ibu ' + c.ortuNama + ', kami ingin menyampaikan informasi tentang ' + c.nama + '.')) + '" target="_blank" rel="noopener">' + ui.icon('message', 15) + '</a>' : '') +
           '</div></td></tr>';
       }).join('');
@@ -259,20 +259,7 @@
         }
 
         async function openEnroll(child) {
-          if (child.enrollmentId) {
-            ui.modal({
-              title: 'Paket & jadwal ' + child.nama,
-              size: 'sm',
-              body: '<div class="info-list">' +
-                S.infoItem('Paket', child.paketNama) + S.infoItem('Pengajar', child.pengajarNama) +
-                S.infoItem('Jadwal', child.jadwalTeks) +
-                (child.sesiPaket ? S.infoItem('Sesi terlaksana', Number(child.sesiHadir || 0) + ' dari ' + Number(child.sesiPaket) + ' sesi') +
-                  S.infoItem('Kurang pertemuan', Number(child.sesiSisa || 0) ? Number(child.sesiSisa || 0) + ' sesi' : 'Selesai') : '') +
-                S.infoItem('Tagihan belum lunas', ui.rupiah(child.unpaidTotal)) +
-              '</div><div class="note-box mt-16">Untuk mengganti paket, nonaktifkan pendaftaran berjalan melalui Google Sheets lalu buat pendaftaran baru. Hubungi admin teknis bila perlu.</div>'
-            });
-            return;
-          }
+          if (child.enrollmentId) { openSchedule(child); return; }
           var m = ui.modal({
             title: 'Atur paket & jadwal',
             subtitle: child.nama,
@@ -319,6 +306,156 @@
             };
           } catch (err) {
             m.el.querySelector('.modal-body').innerHTML = ui.empty('alert', 'Jadwal gagal dimuat', err.message);
+          }
+        }
+
+        function openSchedule(child) {
+          var state = { changed: false };
+          var m = ui.modal({
+            title: 'Jadwal ' + child.nama,
+            subtitle: 'Perbaiki hari atau jam bila orang tua salah memilih saat pendaftaran.',
+            size: 'md',
+            body: '<div class="loading-block">' + ui.spinner(20) + '<span>Memuat jadwal…</span></div>',
+            footer: '<button type="button" class="btn btn-ghost" data-close>Tutup</button>',
+            onMount: function (el, close) {
+              el.querySelector('[data-close]').onclick = close;
+              load();
+            },
+            onClose: function () { if (state.changed) ctx.refresh(); }
+          });
+
+          function timeText(s) { return s.hari + ' · ' + s.jamMulai + '–' + s.jamSelesai; }
+
+          function bodyHtml(d) {
+            var full = d.slots.length >= d.maxSesi;
+            var addBlock;
+            if (full) {
+              addBlock = '<div class="alert alert-info mt-16">' + ui.icon('info', 16) +
+                '<span>Batas ' + d.maxSesi + ' sesi per pendaftaran sudah tercapai. Lepas salah satu jadwal bila ingin mengganti hari/jam melalui daftar kosong.</span></div>';
+            } else if (!d.available.length) {
+              addBlock = '<div class="alert alert-warning mt-16">' + ui.icon('alert', 16) +
+                '<span>Belum ada jadwal kosong untuk paket dan pengajar ini. Tambahkan dulu melalui menu <b>Paket &amp; Jadwal</b>.</span></div>';
+            } else {
+              addBlock = '<div class="field mt-16"><label>Tambah jadwal</label><div class="row" style="gap:8px">' +
+                '<select class="select" id="addSlotSel" style="flex:1"><option value="">Pilih jadwal kosong</option>' +
+                d.available.map(function (s) {
+                  return '<option value="' + ui.attr(s.id) + '">' + ui.esc(timeText(s)) + '</option>';
+                }).join('') + '</select>' +
+                '<button type="button" class="btn btn-outline" id="addSlotBtn">' + ui.icon('plus', 15) + ' Tambah</button></div>' +
+                '<div class="hint">Hanya jadwal kosong dengan paket dan pengajar yang sama yang ditampilkan.</div></div>';
+            }
+            return '<div class="info-list">' +
+                S.infoItem('Paket', d.enrollment.paketNama || '—') +
+                S.infoItem('Pengajar', d.enrollment.pengajarNama || '—') +
+                S.infoItem('Sesi terpasang', d.slots.length + ' dari maks. ' + d.maxSesi) +
+                (child.sesiPaket ? S.infoItem('Sesi terlaksana', Number(child.sesiHadir || 0) + ' dari ' + Number(child.sesiPaket) + ' sesi') : '') +
+                S.infoItem('Tagihan belum lunas', ui.rupiah(child.unpaidTotal || 0)) +
+              '</div>' +
+              '<div class="mt-16">' + d.slots.map(function (s) {
+                return '<div class="list-row"><div class="list-main"><b>' + ui.esc(timeText(s)) + '</b><span>' +
+                  ui.esc(d.enrollment.paketNama + (d.enrollment.pengajarNama ? ' · ' + d.enrollment.pengajarNama : '')) + '</span></div>' +
+                  '<div class="cell-actions">' +
+                  '<button type="button" class="icon-btn" title="Ubah hari &amp; jam" data-time="' + ui.attr(s.id) + '">' + ui.icon('pencil', 15) + '</button>' +
+                  (d.slots.length > 1 ? '<button type="button" class="icon-btn" title="Lepas jadwal" data-detach="' + ui.attr(s.id) + '">' + ui.icon('trash', 15) + '</button>' : '') +
+                  '</div></div>';
+              }).join('') + '</div>' +
+              addBlock +
+              '<div class="note-box mt-16">Perubahan langsung berlaku pada absensi dan laporan pengajar. Jadwal yang dilepas tidak dihapus: slot kembali berstatus <b>Tersedia</b> dan riwayat lama tetap tersimpan. Untuk mengganti paket, nonaktifkan pendaftaran berjalan melalui Google Sheets lalu buat pendaftaran baru.</div>';
+          }
+
+          function draw(d) {
+            var bodyEl = m.el.querySelector('.modal-body');
+            bodyEl.innerHTML = bodyHtml(d);
+            var addBtn = bodyEl.querySelector('#addSlotBtn');
+            if (addBtn) {
+              var sel = bodyEl.querySelector('#addSlotSel');
+              addBtn.onclick = async function () {
+                if (!sel.value) { ui.toast('Pilih jadwal yang ingin ditambahkan.', 'error'); return; }
+                ui.busy(addBtn, true, 'Menambah…');
+                try {
+                  var res = await call('anak.slotAdd', { anakId: child.id, slotId: sel.value });
+                  state.changed = true;
+                  ui.toast('Jadwal ' + res.jadwalDitambah + ' ditambahkan.', 'success');
+                  await load();
+                } catch (err) {
+                  ui.busy(addBtn, false);
+                  ui.toast(err.message, 'error', 6500);
+                }
+              };
+            }
+            bodyEl.querySelectorAll('[data-time]').forEach(function (btn) {
+              btn.onclick = function () {
+                var s = d.slots.filter(function (x) { return x.id === btn.getAttribute('data-time'); })[0];
+                if (s) openTimeEdit(s);
+              };
+            });
+            bodyEl.querySelectorAll('[data-detach]').forEach(function (btn) {
+              btn.onclick = async function () {
+                var s = d.slots.filter(function (x) { return x.id === btn.getAttribute('data-detach'); })[0];
+                if (!s) return;
+                var yes = await ui.confirm({
+                  title: 'Lepas jadwal ini?',
+                  message: 'Jadwal ' + timeText(s) + ' dilepas dari ' + child.nama + '. Slot kembali berstatus Tersedia dan riwayat absensi tetap tersimpan.',
+                  confirmText: 'Lepas jadwal', tone: 'danger'
+                });
+                if (!yes) return;
+                try {
+                  await call('anak.slotRemove', { anakId: child.id, slotId: s.id });
+                  state.changed = true;
+                  ui.toast('Jadwal dilepas. Slot kembali tersedia.', 'success');
+                  await load();
+                } catch (err) { ui.toast(err.message, 'error', 6500); }
+              };
+            });
+          }
+
+          async function load() {
+            try {
+              draw(await call('anak.jadwal', { anakId: child.id }));
+            } catch (err) {
+              var bodyEl = m && m.el ? m.el.querySelector('.modal-body') : null;
+              if (bodyEl) bodyEl.innerHTML = ui.empty('alert', 'Jadwal gagal dimuat', err.message);
+            }
+          }
+
+          function openTimeEdit(s) {
+            ui.modal({
+              title: 'Ubah hari & jam',
+              subtitle: child.nama + ' · ' + timeText(s),
+              size: 'sm',
+              body: '<form id="timeForm"><div class="form-grid">' +
+                '<div class="field"><label>Hari <span class="req">*</span></label><select class="select" name="hari">' +
+                  S.options(C.HARI.map(function (h) { return { value: h, label: h }; }), s.hari) + '</select></div>' +
+                '<div class="form-grid two">' +
+                  '<div class="field"><label>Jam mulai <span class="req">*</span></label><select class="select" name="jamMulai">' + S.time24Options(s.jamMulai) + '</select></div>' +
+                  '<div class="field"><label>Jam selesai <span class="req">*</span></label><select class="select" name="jamSelesai">' + S.time24Options(s.jamSelesai) + '</select></div>' +
+                '</div></div><div class="hint">Jadwal ini dipakai ' + ui.esc(child.nama) + '. Bentrok dengan sesi lain atau pengajar akan ditolak sistem.</div></form>',
+              footer: '<button type="button" class="btn btn-ghost" data-close>Batal</button><button type="button" class="btn btn-primary" id="timeSave">Simpan</button>',
+              onMount: function (el, close) {
+                el.querySelector('[data-close]').onclick = close;
+                var form = el.querySelector('#timeForm');
+                el.querySelector('#timeSave').onclick = async function () {
+                  var d = ui.serialize(form);
+                  if (!d.hari) { ui.toast('Pilih hari.', 'error'); return; }
+                  if (d.jamMulai >= d.jamSelesai) { ui.fieldError(form, 'jamSelesai', 'Jam selesai harus lebih besar dari jam mulai.'); return; }
+                  var btn = this;
+                  ui.busy(btn, true, 'Menyimpan…');
+                  try {
+                    await call('jadwal.save', {
+                      id: s.id, paketId: s.paketId, pengajarId: s.pengajarId,
+                      hari: d.hari, jamMulai: d.jamMulai, jamSelesai: d.jamSelesai, kuota: s.kuota, status: 'tersedia'
+                    });
+                    close();
+                    state.changed = true;
+                    ui.toast('Hari & jam diperbarui.', 'success');
+                    await load();
+                  } catch (err) {
+                    ui.busy(btn, false);
+                    ui.toast(err.message, 'error', 6500);
+                  }
+                };
+              }
+            });
           }
         }
       }
