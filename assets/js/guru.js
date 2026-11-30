@@ -1282,8 +1282,13 @@
     jadwalJam.sort();
     jadwalPaket.sort();
     function jadwalRow(sl) {
-      return '<div class="list-row"><div class="list-main"><b>' + ui.esc(sl.hari + ' · ' + sl.jamMulai + '–' + sl.jamSelesai) + '</b>' +
-        '<span>' + ui.esc(sl.paketNama || 'Paket') + (sl.anakNama ? ' · ' + ui.esc(sl.anakNama) : '') + '</span></div>' + ui.statusBadge(sl.status) + '</div>';
+      var clash = !!sl.bentrok && !sl.terisi;
+      var statusTitle = sl.status === 'terisi' && clash && sl.bentrokPaket
+        ? ' title="Pengajar sudah mengisi paket ' + ui.attr(sl.bentrokPaket) + ' pada hari dan jam ini."' : '';
+      var sub = ui.esc(sl.paketNama || 'Paket') + (sl.anakNama ? ' · ' + ui.esc(sl.anakNama) : '');
+      if (clash && sl.bentrokPaket) sub += ' · bentrok dengan ' + ui.esc(sl.bentrokPaket);
+      return '<div class="list-row"' + statusTitle + '><div class="list-main"><b>' + ui.esc(sl.hari + ' · ' + sl.jamMulai + '–' + sl.jamSelesai) + '</b>' +
+        '<span>' + sub + '</span></div>' + ui.statusBadge(sl.status) + '</div>';
     }
     function jadwalOptions(values, allLabel) {
       var out = '<option value="">' + allLabel + '</option>';
