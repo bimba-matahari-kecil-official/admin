@@ -308,9 +308,9 @@
       '<div class="rapor-section"><h3>Ringkasan Kehadiran</h3><div class="rapor-att"><span>Hadir: ' + hadir + '</span><span>Izin: ' + att.filter(function (a) { return a.status === 'izin'; }).length + '</span>' +
         '<span>Sakit: ' + att.filter(function (a) { return a.status === 'sakit'; }).length + '</span><span>Alpha: ' + att.filter(function (a) { return a.status === 'alpha'; }).length + '</span></div></div>' +
       photoHtml +
-      '<div class="rapor-sign"><div><div class="sign-space"></div><div class="sign-name">Orang Tua</div></div>' +
-        '<div><div class="sign-space">' + (r.parafGuruUrl ? '<img src="' + ui.attr(r.parafGuruUrl) + '" alt="Paraf pengajar" />' : '') + '</div><div class="sign-name">' + ui.esc(r.pengajarNama || 'Pengajar') + '</div></div>' +
-        '<div><div class="sign-space">' + (r.ttdAdminUrl ? '<img src="' + ui.attr(r.ttdAdminUrl) + '" alt="Tanda tangan admin" />' : '') + '</div><div class="sign-name">Admin Bimba</div></div></div>' +
+      '<div class="rapor-sign"><div><div class="sign-space"></div><div class="sign-name">' + ui.esc(r.ortuNama || 'Orang Tua') + '</div><div class="sign-role">Orang Tua</div></div>' +
+        '<div><div class="sign-space">' + (r.parafGuruUrl ? '<img src="' + ui.attr(r.parafGuruUrl) + '" alt="Paraf pengajar" />' : '') + '</div><div class="sign-name">' + ui.esc(r.pengajarNama || 'Pengajar') + '</div><div class="sign-role">Pengajar</div></div>' +
+        '<div><div class="sign-space">' + (r.ttdAdminUrl ? '<img src="' + ui.attr(r.ttdAdminUrl) + '" alt="Tanda tangan admin" />' : '') + '</div><div class="sign-name">' + ui.esc(r.approvedBy || 'Admin Bimba') + '</div><div class="sign-role">Admin</div></div></div>' +
       '<div class="rapor-foot"><span>Dicetak ' + ui.esc(ui.tanggal(ui.isoDate(new Date()), 'long')) + '</span><span>' + ui.esc(b.nama || 'Bimba Matahari Kecil') + '</span></div>' +
     '</div>';
   }
