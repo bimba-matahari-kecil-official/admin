@@ -61,33 +61,46 @@
   var pageCache = {};
   var prefetchToken = 0;
   var prefetchRunning = false;
-  var READ_ACTIONS = {
-    'auth.me': 1,
-    'public.bootstrap': 1,
-    'public.slots': 1,
-    'anak.list': 1,
-    'absensi.list': 1,
-    'biaya.list': 1,
-    'gaji.list': 1,
-    'guru.list': 1,
-    'guru.profile': 1,
-    'guru.students': 1,
-    'guru.dashboard': 1,
-    'harian.list': 1,
-    'jadwal.list': 1,
-    'lpmb.list': 1,
-    'ortu.attendance': 1,
-    'ortu.bills': 1,
-    'ortu.children': 1,
-    'ortu.daily': 1,
-    'ortu.lpmb': 1,
+  /* Cache halaman hanya dihapus oleh aksi yang benar-benar mengubah data
+     (simpan/hapus/edit/bayar/ACC/pengaturan). Aksi baca atau aksi lain
+     tidak menyentuh cache. */
+  var WRITE_ACTIONS = {
+    'auth.register': 1,
+    'auth.logout': 1,
+    'auth.changePassword': 1,
+    'anak.save': 1,
+    'anak.enroll': 1,
+    'anak.slotAdd': 1,
+    'anak.slotRemove': 1,
+    'guru.save': 1,
+    'paket.save': 1,
+    'jadwal.save': 1,
+    'jadwal.remove': 1,
+    'jadwal.move': 1,
+    'settings.saveBimbel': 1,
+    'settings.saveWa': 1,
+    'settings.storageCleanup': 1,
+    'users.save': 1,
+    'users.approve': 1,
+    'users.reject': 1,
+    'users.resetPassword': 1,
+    'users.setActive': 1,
+    'lpmb.approve': 1,
+    'lpmb.save': 1,
+    'harian.save': 1,
+    'absensi.save': 1,
+    'biaya.save': 1,
+    'biaya.generate': 1,
+    'biaya.verify': 1,
+    'biaya.markPaid': 1,
+    'biaya.sendWa': 1,
+    'gaji.generate': 1,
+    'gaji.markPaid': 1,
+    'gaji.update': 1,
+    'ortu.child.save': 1,
+    'ortu.enroll': 1,
     'ortu.profile': 1,
-    'ortu.slots': 1,
-    'paket.list': 1,
-    'settings.get': 1,
-    'users.list': 1,
-    'dashboard.admin': 1,
-    'dashboard.ortu': 1
+    'ortu.bayar': 1
   };
 
   function clearPageCache() {
@@ -171,7 +184,7 @@
     var raw = api.call;
     api.call = function (action, data, options) {
       return raw.call(api, action, data, options).then(function (res) {
-        if (!READ_ACTIONS[action]) clearPageCache();
+        if (WRITE_ACTIONS[action]) clearPageCache();
         return res;
       });
     };
