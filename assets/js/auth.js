@@ -220,31 +220,164 @@
       var box = document.getElementById('homeSlots');
       if (!box) return;
       if (!packages.length) {
-        box.innerHTML = '<div class="card" style="grid-column:1/-1"><div class="card-body">' + ui.empty('calendar', 'Jadwal belum tersedia', 'Silakan hubungi admin Bimba untuk informasi jadwal terbaru.') + '</div></div>';
+        box.innerHTML = '<div class="card"><div class="card-body">' + ui.empty('calendar', 'Jadwal belum tersedia', 'Silakan hubungi admin Bimba untuk informasi jadwal terbaru.') + '</div></div>';
         return;
       }
-      Promise.all(packages.map(function (p) {
-        return api.publicSlots(p.id).then(function (d) {
-          return { pkg: p, slots: (d && d.slots) || [] };
-        }).catch(function () { return { pkg: p, slots: [] }; });
-      })).then(function (groups) {
-        var cards = groups.map(function (g) {
-          var free = g.slots.filter(function (s) { return !s.terisi && !s.bentrok; });
-          if (!free.length) return '';
-          return '<article class="ls-card">' +
-            '<div class="ls-head"><div class="ls-name">' + ui.esc(g.pkg.nama) + '</div><span class="ls-count">' + free.length + ' slot kosong</span></div>' +
-            '<div class="ls-rows">' + free.map(function (s) {
-              var di = C.HARI.indexOf(s.hari);
-              var day = di >= 0 ? C.HARI_SINGKAT[di] : String(s.hari || '').slice(0, 3);
-              return '<div class="ls-row"><span class="ls-day">' + ui.esc(day) + '</span><span class="ls-time">' + ui.esc(s.jamMulai) + '–' + ui.esc(s.jamSelesai) + '</span><span class="ls-teacher">' + ui.esc(s.pengajarNama || 'Pengajar') + '</span></div>';
-            }).join('') + '</div>' +
-            '<a class="ls-cta" href="#/daftar?paket=' + encodeURIComponent(g.pkg.id) + '" data-route>Ambil jadwal ini ' + ui.icon('arrowRight', 13) + '</a>' +
-          '</article>';
-        }).filter(Boolean);
-        box.innerHTML = cards.length
-          ? cards.join('')
-          : '<div class="card" style="grid-column:1/-1"><div class="card-body">' + ui.empty('calendar', 'Semua jadwal sudah terisi', 'Hubungi admin Bimba untuk jadwal tambahan atau daftar tunggu.') + '</div></div>';
+      var DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+      var ls = { paketId: packages[0].id, area: '', teacher: '', slots: [], loading: true, error: '', cache: {}, seq: 0 };
+
+      function slotAreas(s) {
+        if (s.pengajarAreas && s.pengajarAreas.length) return s.pengajarAreas;
+        var raw = String(s.pengajarArea || '').trim();
+        return raw ? [raw] : [];
+      }
+      function areaList() {
+        var seen = {}, list = [];
+        ls.slots.forEach(function (s) {
+          slotAreas(s).forEach(function (a) {
+            a = String(a || '').trim();
+            if (a && !seen[a]) { seen[a] = true; list.push(a); }
+          });
+        });
+        return list.sort();
+      }
+      function teacherList() {
+        if (!ls.area) return [];
+        var seen = {}, list = [];
+        ls.slots.forEach(function (s) {
+          if (slotAreas(s).indexOf(ls.area) === -1) return;
+          if (seen[s.pengajarId]) return;
+          seen[s.pengajarId] = true;
+          list.push({ id: s.pengajarId, nama: s.pengajarNama || 'Pengajar', area: s.pengajarArea || '', spesialisasi: s.pengajarSpesialisasi || '' });
+        });
+        return list.sort(function (a, b) { return String(a.nama).localeCompare(String(b.nama)); });
+      }
+
+      function teacherGroups() {
+        var groups = {};
+        ls.slots.filter(function (s) { return s.pengajarId === ls.teacher; }).forEach(function (s) {
+          var day = s.hari || 'Lainnya';
+          (groups[day] = groups[day] || []).push(s);
+        });
+        if (!Object.keys(groups).length) {
+          return ui.empty('calendar', 'Belum ada jam tersedia', 'Pengajar ini belum memiliki jadwal pada paket yang dipilih.');
+        }
+        return DAYS.filter(function (d) { return groups[d] && groups[d].length; }).map(function (day) {
+          var list = groups[day].sort(function (a, b) { return String(a.jamMulai).localeCompare(String(b.jamMulai)); });
+          return '<div class="slot-day"><h4>' + ui.icon('calendar', 14) + ' ' + ui.esc(day) + ' <span>' + list.filter(function (s) { return !s.terisi && !s.bentrok; }).length + ' jadwal</span></h4><div class="slot-choices">' +
+            list.map(function (s) {
+              var taken = !!s.terisi;
+              var blocked = !taken && !!s.bentrok;
+              var nama = s.pengajarNama || 'Pengajar';
+              var status = taken ? 'Sudah diambil' : (blocked ? 'Tidak tersedia' : 'Tersedia');
+              var inner = '<span class="slot-choice-inner"><span class="slot-time">' + ui.esc(s.jamMulai) + '–' + ui.esc(s.jamSelesai) + '</span>' +
+                '<span class="slot-teacher">' +
+                  (s.pengajarFoto ? '<img class="slot-avatar" src="' + ui.attr(s.pengajarFoto) + '" alt="Foto ' + ui.attr(nama) + '" />' : '<img class="slot-avatar slot-avatar-logo" src="' + ui.attr(CONFIG.LOGO_URL) + '" alt="Logo Bimba Matahari Kecil" />') +
+                  '<span class="slot-teacher-info"><b>' + ui.esc(nama) + '</b><span class="slot-area">' + ui.icon('mapPin', 10) + '<span>' + ui.esc(s.pengajarArea || 'Area belum diatur') + '</span></span></span>' +
+                '</span>' +
+                '<span class="slot-status ' + (taken || blocked ? 'taken' : 'free') + '">' + status + '</span></span>';
+              if (taken || blocked) {
+                return '<div class="slot-choice is-taken" title="' + (blocked ? 'Pengajar sudah terisi pada hari dan jam ini di paket ' + ui.attr(s.bentrokPaket || 'lain') : 'Jadwal sudah diambil siswa lain') + '">' + inner + '</div>';
+              }
+              return '<a class="slot-choice ls-slot-link" href="#/daftar?paket=' + encodeURIComponent(ls.paketId) + '" title="Daftar dengan jadwal ini">' + inner + '</a>';
+            }).join('') + '</div></div>';
+        }).join('');
+      }
+
+      function pickerHTML() {
+        var areas = areaList();
+        var teachers = teacherList();
+        var teacher = teachers.filter(function (t) { return t.id === ls.teacher; })[0];
+        var filter = '<div class="slot-filter"><div class="form-grid two" style="gap:12px">' +
+          '<div class="field"><label for="lsAreaSelect">Area lokasi les <span class="req">*</span></label><select class="select" id="lsAreaSelect"><option value="">Pilih area lokasi…</option>' +
+            areas.map(function (a) { return '<option value="' + ui.attr(a) + '"' + (ls.area === a ? ' selected' : '') + '>' + ui.esc(a) + '</option>'; }).join('') + '</select></div>' +
+          '<div class="field"><label for="lsTeacherSelect">Nama miss <span class="req">*</span></label><select class="select" id="lsTeacherSelect" ' + (ls.area ? '' : 'disabled') + '><option value="">' +
+            (ls.area ? 'Pilih nama miss…' : 'Pilih area terlebih dahulu') + '</option>' +
+            teachers.map(function (t) { return '<option value="' + ui.attr(t.id) + '"' + (ls.teacher === t.id ? ' selected' : '') + '>' + ui.esc(t.nama) + '</option>'; }).join('') + '</select></div>' +
+          '</div></div>';
+        var detail;
+        if (!ls.area) {
+          detail = '<div class="note-box slot-note">' + ui.icon('mapPin', 14) + ' Pilih area lokasi les untuk melihat nama miss yang tersedia di area tersebut.</div>';
+        } else if (!ls.teacher) {
+          detail = '<div class="note-box slot-note">' + ui.icon('users', 14) + ' Pilih nama miss untuk melihat rincian hari dan jam belajar yang tersedia.</div>';
+        } else {
+          var teacherSlots = ls.slots.filter(function (s) { return s.pengajarId === ls.teacher; });
+          detail = '<div class="slot-teacher-head">' +
+            (teacher ? ui.avatar(teacher.nama, (teacherSlots[0] || {}).pengajarFoto, 'sm', 'sun') : '') +
+            '<div class="sth-info"><b>' + ui.esc(teacher ? teacher.nama : '') + '</b><span>' + ui.icon('mapPin', 10) + ' ' + ui.esc(teacher ? teacher.area : '') +
+            (teacher && teacher.spesialisasi ? ' · ' + ui.esc(teacher.spesialisasi) : '') + '</span></div>' +
+            '<span class="sth-count">' + teacherSlots.filter(function (s) { return !s.terisi && !s.bentrok; }).length + ' jadwal tersedia</span></div>' + teacherGroups();
+        }
+        return filter + detail;
+      }
+
+      function draw() {
+        var tabs = packages.map(function (p) {
+          return '<button type="button" class="ls-tab' + (p.id === ls.paketId ? ' is-active' : '') + '" data-ls-paket="' + ui.attr(p.id) + '">' + ui.esc(p.nama) + '</button>';
+        }).join('');
+        var body;
+        if (ls.loading) {
+          body = ui.loadingBlock('Memuat jadwal…');
+        } else if (ls.error) {
+          body = ui.empty('alert', 'Jadwal gagal dimuat', ls.error, '<button type="button" class="btn btn-outline" data-ls-retry="1">' + ui.icon('refresh', 15) + ' Coba lagi</button>');
+        } else if (!ls.slots.length) {
+          body = ui.empty('calendar', 'Belum ada jadwal untuk paket ini', 'Silakan hubungi admin Bimba. Jadwal baru akan segera dibuka.');
+        } else {
+          body = pickerHTML();
+        }
+        box.innerHTML = '<div class="ls-panel"><div class="ls-tabs">' + tabs + '</div>' +
+          '<div class="slot-toolbar"><div class="note-box ls-toolbar-note">Pilih area dan miss, lalu lihat sesi hari &amp; jam yang tersedia. Klik jadwal kosong untuk langsung mendaftar.</div>' +
+            '<div class="slot-legend"><span><i class="legend-dot"></i> Tersedia</span><span><i class="legend-dot taken"></i> Terisi / bentrok</span></div></div>' +
+          body + '</div>';
+      }
+
+      function load() {
+        var mySeq = ++ls.seq;
+        if (ls.cache[ls.paketId]) {
+          ls.slots = ls.cache[ls.paketId];
+          ls.loading = false;
+          ls.error = '';
+          draw();
+          return;
+        }
+        ls.loading = true; ls.error = ''; ls.slots = []; ls.area = ''; ls.teacher = '';
+        draw();
+        api.publicSlots(ls.paketId).then(function (d) {
+          if (mySeq !== ls.seq) return;
+          ls.slots = (d && d.slots) || [];
+          ls.cache[ls.paketId] = ls.slots;
+          ls.loading = false;
+        }).catch(function (err) {
+          if (mySeq !== ls.seq) return;
+          ls.loading = false;
+          ls.error = err && err.message ? err.message : 'Periksa koneksi lalu coba lagi.';
+        }).then(function () {
+          if (mySeq === ls.seq) draw();
+        });
+      }
+
+      box.addEventListener('click', function (e) {
+        var tab = e.target.closest ? e.target.closest('[data-ls-paket]') : null;
+        if (tab) {
+          var id = tab.getAttribute('data-ls-paket');
+          if (id === ls.paketId) return;
+          ls.paketId = id; ls.area = ''; ls.teacher = '';
+          load();
+          return;
+        }
+        if (e.target.closest && e.target.closest('[data-ls-retry]')) load();
       });
+      box.addEventListener('change', function (e) {
+        if (e.target.id === 'lsAreaSelect') {
+          ls.area = e.target.value; ls.teacher = '';
+          draw();
+        } else if (e.target.id === 'lsTeacherSelect') {
+          ls.teacher = e.target.value;
+          draw();
+        }
+      });
+
+      load();
     }
 
     return { html: html, mount: mount };
