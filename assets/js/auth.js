@@ -43,6 +43,7 @@
             '<a href="#" data-scroll="fitur">Fitur</a>' +
             '<a href="#" data-scroll="paket">Paket Belajar</a>' +
             '<a href="#" data-scroll="alur">Cara Daftar</a>' +
+            '<a href="#" data-scroll="jadwal">Jadwal</a>' +
             '<a href="#" data-scroll="kontak">Kontak</a>' +
           '</nav>' +
           '<div class="public-nav-cta">' + sessionNav + '</div>' +
@@ -119,6 +120,12 @@
             '</div>' +
           '</section>' +
 
+          '<section class="section" id="jadwal">' +
+            '<div class="section-head"><div><div class="section-kicker">Jadwal tersedia</div><h2 class="section-title">Slot belajar<br>yang masih kosong.</h2><p class="section-sub">Jadwal di bawah belum terisi siswa lain. Satu jadwal hanya untuk satu siswa agar pendampingan tetap fokus.</p></div>' +
+              '<a class="btn btn-outline" href="#/daftar" data-route>Pilih jadwal ' + ui.icon('arrowRight', 15) + '</a></div>' +
+            '<div class="landing-slots" id="homeSlots"><div class="card" style="grid-column:1/-1"><div class="card-body">' + ui.loadingBlock('Memuat jadwal…') + '</div></div></div>' +
+          '</section>' +
+
           '<section class="cta-banner">' +
             '<div><h2>Siap menemani langkah kecil jadi besar?</h2><p>Mulai pendaftaran hari ini. Tim Matahari Kecil akan menyambut dan menyiapkan jadwal belajar terbaik untuk anak Anda.</p></div>' +
             '<div class="cta-actions"><a class="btn btn-sun btn-lg" href="#/daftar" data-route>Daftar Sekarang ' + ui.icon('arrowRight', 16) + '</a><a class="btn btn-outline btn-lg" href="#/masuk" data-route style="background:transparent;color:#fff;border-color:rgba(255,255,255,.25)">Masuk</a></div>' +
@@ -155,9 +162,13 @@
         var stats = data && data.stats || {};
         ['heroSiswa', 'stripSiswa'].forEach(function (id) { var el = document.getElementById(id); if (el) el.textContent = ui.angka(stats.siswa || 0); });
         ['heroGuru', 'stripGuru'].forEach(function (id) { var el = document.getElementById(id); if (el) el.textContent = ui.angka(stats.pengajar || 0); });
-        renderPackages((data && data.paket) || []);
+        var packages = (data && data.paket) || [];
+        renderPackages(packages);
+        loadLandingSlots(packages);
       }).catch(function (err) {
         if (box) box.innerHTML = retry;
+        var sb = document.getElementById('homeSlots');
+        if (sb) sb.innerHTML = '<div class="card" style="grid-column:1/-1"><div class="card-body">' + ui.empty('calendar', 'Jadwal gagal dimuat', 'Periksa koneksi lalu muat ulang halaman.') + '</div></div>';
         var b = document.getElementById('homeRetry');
         if (b) b.onclick = function () { if (box) box.innerHTML = '<div class="card"><div class="card-body">' + ui.loadingBlock('Memuat paket…') + '</div></div>'; loadPublic(); };
         if (err.code === 'CONFIG') ui.toast(err.message, 'info', 6000);
@@ -203,6 +214,37 @@
           '<a class="btn ' + (featured ? 'btn-primary' : 'btn-outline') + '" href="#/daftar?paket=' + encodeURIComponent(p.id) + '" data-route>Pilih paket ' + ui.icon('arrowRight', 15) + '</a>' +
         '</article>';
       }).join('');
+    }
+
+    function loadLandingSlots(packages) {
+      var box = document.getElementById('homeSlots');
+      if (!box) return;
+      if (!packages.length) {
+        box.innerHTML = '<div class="card" style="grid-column:1/-1"><div class="card-body">' + ui.empty('calendar', 'Jadwal belum tersedia', 'Silakan hubungi admin Bimba untuk informasi jadwal terbaru.') + '</div></div>';
+        return;
+      }
+      Promise.all(packages.map(function (p) {
+        return api.publicSlots(p.id).then(function (d) {
+          return { pkg: p, slots: (d && d.slots) || [] };
+        }).catch(function () { return { pkg: p, slots: [] }; });
+      })).then(function (groups) {
+        var cards = groups.map(function (g) {
+          var free = g.slots.filter(function (s) { return !s.terisi && !s.bentrok; });
+          if (!free.length) return '';
+          return '<article class="ls-card">' +
+            '<div class="ls-head"><div class="ls-name">' + ui.esc(g.pkg.nama) + '</div><span class="ls-count">' + free.length + ' slot kosong</span></div>' +
+            '<div class="ls-rows">' + free.map(function (s) {
+              var di = C.HARI.indexOf(s.hari);
+              var day = di >= 0 ? C.HARI_SINGKAT[di] : String(s.hari || '').slice(0, 3);
+              return '<div class="ls-row"><span class="ls-day">' + ui.esc(day) + '</span><span class="ls-time">' + ui.esc(s.jamMulai) + '–' + ui.esc(s.jamSelesai) + '</span><span class="ls-teacher">' + ui.esc(s.pengajarNama || 'Pengajar') + '</span></div>';
+            }).join('') + '</div>' +
+            '<a class="ls-cta" href="#/daftar?paket=' + encodeURIComponent(g.pkg.id) + '" data-route>Ambil jadwal ini ' + ui.icon('arrowRight', 13) + '</a>' +
+          '</article>';
+        }).filter(Boolean);
+        box.innerHTML = cards.length
+          ? cards.join('')
+          : '<div class="card" style="grid-column:1/-1"><div class="card-body">' + ui.empty('calendar', 'Semua jadwal sudah terisi', 'Hubungi admin Bimba untuk jadwal tambahan atau daftar tunggu.') + '</div></div>';
+      });
     }
 
     return { html: html, mount: mount };
