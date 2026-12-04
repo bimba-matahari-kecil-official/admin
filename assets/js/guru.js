@@ -801,7 +801,7 @@
     '</div>';
 
     html += '<div class="grid grid-main-aside mt-16"><div class="stack">' +
-      '<section class="card"><div class="card-head"><div><h2>Sesi hari ini</h2><p>' + todaySessionsCount + ' sesi terjadwal · ' + todayStudents.length + ' anak. Laporan yang sudah diisi dapat diperbarui pada hari yang sama.</p></div></div><div class="card-body" id="studentSessions"></div></section>' +
+      '<section class="card"><div class="card-head"><div><h2>Sesi hari ini</h2><p>' + todaySessionsCount + ' sesi terjadwal · ' + todayStudents.length + ' anak. Laporan yang sudah diisi dapat diperbarui kapan saja selama rapor LPMB belum diterbitkan.</p></div></div><div class="card-body" id="studentSessions"></div></section>' +
       '<section class="card"><div class="card-head"><div><h2>Dokumentasi laporan</h2><p>Foto dan video yang Anda unggah.</p></div><select class="select" id="reportStudent" style="max-width:220px"><option value="">Semua anak</option>' + S.options(students, '') + '</select></div><div class="card-body" id="reportGrid"></div></section>' +
     '</div><div class="stack">' +
       '<section class="card"><div class="card-head"><div><h2>Panduan singkat</h2></div></div><div class="card-body">' +
@@ -918,13 +918,14 @@
 
         function openReport(s, slot, existing) {
           var sesiTeks = slot ? (slot.hari + ', ' + slot.jamMulai + '–' + slot.jamSelesai) : (s.jadwalTeks || 'Jadwal belum diatur');
+          var tanggalFix = existing ? existing.tanggal : today;
           ui.modal({
             title: existing ? 'Perbarui laporan harian' : 'Laporan hasil harian',
             subtitle: s.nama + ' · ' + sesiTeks,
             size: 'xl',
             body: '<form id="dailyForm"><div class="form-grid">' +
               '<div class="form-grid two">' +
-                '<div class="field"><label>Tanggal <span class="req">*</span></label><input class="input" type="date" name="tanggal" max="' + ui.attr(today) + '" value="' + ui.attr(existing ? existing.tanggal : today) + '"' + (slot ? ' disabled title="Laporan milik sesi ' + ui.attr(sesiTeks) + '"' : '') + ' /></div>' +
+                '<div class="field"><label>Tanggal <span class="req">*</span></label><input class="input" type="date" name="tanggal" max="' + ui.attr(today) + '" value="' + ui.attr(tanggalFix) + '" disabled title="' + (existing ? 'Tanggal laporan tidak dapat diubah' : 'Laporan milik sesi ' + ui.attr(sesiTeks)) + '" /></div>' +
                 '<div class="field"><label>Anak</label><input class="input" value="' + ui.attr(s.nama + ' · ' + (s.paketNama || '')) + '" disabled /></div>' +
               '</div>' +
               '<div class="field"><label>Materi pembelajaran <span class="req">*</span></label><textarea class="textarea" name="materi" placeholder="Contoh: Membaca suku kata ba-bi-bu, berhitung penjumlahan 1–10.">' + ui.esc(existing ? existing.materi : '') + '</textarea></div>' +
@@ -964,8 +965,10 @@
                   }
                   var paraf = pad.isEmpty() ? (existing ? existing.parafUrl : (ctx.user.ttdUrl || '')) : pad.toDataURL();
                   await call('harian.save', {
-                    enrollmentId: s.enrollmentId, slotId: slot ? slot.slotId : ((existing && existing.slotId) || ''),
-                    tanggal: slot ? today : (d.tanggal || today), materi: d.materi, capaian: d.capaian,
+                    enrollmentId: s.enrollmentId,
+                    slotId: existing ? (existing.slotId || (slot ? slot.slotId : '')) : (slot ? slot.slotId : ''),
+                    tanggal: existing ? existing.tanggal : tanggalFix,
+                    materi: d.materi, capaian: d.capaian,
                     catatan: d.catatan, foto: foto, video: video, paraf: paraf
                   });
                   close();
