@@ -1769,24 +1769,35 @@ actions['harian.save'] = (data, user) => {
   let slot = null;
   if (slotId) {
     slot = daySlots.find(s => s.id === slotId) || null;
-    if (!slot) throw apiError('Jadwal jam yang dipilih bukan jadwal pada tanggal laporan.', 'VALIDATION');
   } else if (daySlots.length === 1) {
     slot = daySlots[0];
   } else if (daySlots.length > 1) {
     throw apiError('Pilih jadwal jam sesi untuk laporan ini.', 'VALIDATION');
   }
   const firstSlotId = daySlots[0] ? daySlots[0].id : '';
-  let r = reports.find(x => x.enrollmentId === e.id && x.tanggal === tanggal && (!slot || String(x.slotId || '') === slot.id || (!x.slotId && slot.id === firstSlotId)));
+  let r = reports.find(x => {
+    if (x.enrollmentId !== e.id || x.tanggal !== tanggal) return false;
+    if (!slot) {
+      if (slotId) return String(x.slotId || '') === slotId;
+      return true;
+    }
+    return String(x.slotId || '') === slot.id || (!x.slotId && slot.id === firstSlotId);
+  });
+  if (slotId && !slot && !r) throw apiError('Jadwal jam yang dipilih bukan jadwal pada tanggal laporan.', 'VALIDATION');
+  if (r) {
+    const published = lpmb.find(x => String(x.enrollmentId || '') === e.id);
+    if (published && published.status === 'disetujui') throw apiError('Rapor LPMB paket ini sudah terbit. Laporan harian tidak dapat diubah lagi.', 'CONFLICT');
+  }
   if (!r && sessionEnded(e)) throw apiError('Sesi paket anak sudah terpenuhi. Laporan baru tidak dapat ditambahkan.', 'VALIDATION');
   if (!r) {
     r = {
       id: nextId('DR'), enrollmentId: e.id, anakId: e.anakId, pengajarId: e.pengajarId,
-      tanggal: tanggal, slotId: slot ? slot.id : '', fotoUrls: [], videoUrls: [], createdAt: new Date().toISOString()
+      tanggal: tanggal, slotId: slot ? slot.id : slotId, fotoUrls: [], videoUrls: [], createdAt: new Date().toISOString()
     };
     reports.push(r);
   }
   Object.assign(r, {
-    slotId: slot ? slot.id : (r.slotId || ''),
+    slotId: slot ? slot.id : (r.slotId || slotId),
     materi: data.materi, capaian: data.capaian, catatan: data.catatan || '',
     fotoUrls: (data.foto || []).map(upload).filter(Boolean),
     videoUrls: (data.video || []).slice(0, 1).map(upload).filter(Boolean),
