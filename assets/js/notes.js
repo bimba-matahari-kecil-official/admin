@@ -5,6 +5,10 @@
   var api = BMK.api;
 
   var activeFlush = null;
+  var activeSaveRange = null;
+  document.addEventListener('selectionchange', function () {
+    if (activeSaveRange) activeSaveRange();
+  });
   window.addEventListener('beforeunload', function () { if (activeFlush) activeFlush(); });
   window.addEventListener('pagehide', function () { if (activeFlush) activeFlush(); });
   window.addEventListener('hashchange', function () { if (activeFlush) activeFlush(); });
@@ -52,7 +56,7 @@
   };
   var ALLOWED_CLASS = {
     'note-tasks': 1, 'note-task': 1, 'note-task-text': 1, 'note-table': 1,
-    'note-callout': 1, 'note-code': 1, 'note-clip': 1, 'note-drawing': 1,
+    'note-callout': 1, 'note-code': 1, 'note-clip': 1,
     'note-link': 1, 'is-done': 1
   };
   var ALLOWED_TAGS = {
@@ -137,6 +141,12 @@
           if (!nid) el.removeAttribute(a.name); else el.setAttribute('data-note-id', nid);
         }
       });
+      if (tag === 'SPAN' && !el.attributes.length) {
+        var spanFrag = doc.createDocumentFragment();
+        while (el.firstChild) spanFrag.appendChild(el.firstChild);
+        el.parentNode.replaceChild(spanFrag, el);
+        return;
+      }
       if (tag === 'INPUT') {
         if (String(el.getAttribute('type') || '').toLowerCase() !== 'checkbox') { el.remove(); return; }
         el.setAttribute('type', 'checkbox');
@@ -327,7 +337,7 @@
               '<div class="notes-empty" id="notesEmpty">' +
                 '<span class="notes-empty-ic">' + ui.icon('note', 30) + '</span>' +
                 '<h3>Pilih atau buat catatan</h3>' +
-                '<p>Catatan bisa berisi teks berformat, checklist, tabel, tulisan tangan, dan klip halaman web.</p>' +
+                '<p>Catatan bisa berisi teks berformat, checklist, tabel, dan klip halaman web.</p>' +
                 '<button type="button" class="btn btn-primary" data-new-note>' + ui.icon('plus', 15) + ' Catatan baru</button>' +
               '</div>' +
               '<div class="notes-editor-wrap" id="notesEditorWrap" hidden>' +
@@ -350,7 +360,14 @@
                   '<button type="button" class="note-tb-btn fmt" data-cmd="italic" title="Miring"><i>I</i></button>' +
                   '<button type="button" class="note-tb-btn fmt" data-cmd="underline" title="Garis bawah"><u>U</u></button>' +
                   '<button type="button" class="note-tb-btn fmt" data-cmd="strike" title="Coret"><s>S</s></button>' +
-                  '<button type="button" class="note-tb-btn fmt" data-cmd="highlight" title="Stabilo"><span class="tb-hl">A</span></button>' +
+                  '<span class="note-hl-group" title="Stabilo">' +
+                    '<button type="button" class="note-tb-btn fmt" data-hl="#fde68a" title="Stabilo kuning"><span class="tb-hl hl-yellow">A</span></button>' +
+                    '<button type="button" class="note-tb-btn fmt" data-hl="#bbf7d0" title="Stabilo hijau"><span class="tb-hl hl-green">A</span></button>' +
+                    '<button type="button" class="note-tb-btn fmt" data-hl="#bfdbfe" title="Stabilo biru"><span class="tb-hl hl-blue">A</span></button>' +
+                    '<button type="button" class="note-tb-btn fmt" data-hl="#fbcfe8" title="Stabilo pink"><span class="tb-hl hl-pink">A</span></button>' +
+                    '<button type="button" class="note-tb-btn fmt" data-hl="#fed7aa" title="Stabilo oranye"><span class="tb-hl hl-orange">A</span></button>' +
+                    '<button type="button" class="note-tb-btn fmt" data-hl="off" title="Hapus stabilo"><span class="tb-hl-off">A</span></button>' +
+                  '</span>' +
                   '<button type="button" class="note-tb-btn" data-cmd="clear" title="Hapus format">Bersih</button>' +
                   '<span class="note-tb-sep"></span>' +
                   '<button type="button" class="note-tb-btn" data-cmd="ul">• Daftar</button>' +
@@ -362,7 +379,6 @@
                   '<button type="button" class="note-tb-btn" data-cmd="link">' + ui.icon('link', 14) + ' Tautan</button>' +
                   '<button type="button" class="note-tb-btn" data-cmd="noteLink">' + ui.icon('note', 14) + ' Catatan</button>' +
                   '<span class="note-tb-sep"></span>' +
-                  '<button type="button" class="note-tb-btn" data-cmd="draw">' + ui.icon('pen', 14) + ' Tulisan</button>' +
                   '<button type="button" class="note-tb-btn" data-cmd="clip">' + ui.icon('external', 14) + ' Klip web</button>' +
                   '<span class="note-tb-sep"></span>' +
                   '<select class="note-tb-select" id="noteTemplate" title="Template siap pakai">' +
@@ -451,6 +467,7 @@
       var r = sel.getRangeAt(0);
       if (el.content.contains(r.startContainer) && el.content.contains(r.endContainer)) st.range = r.cloneRange();
     }
+    activeSaveRange = saveRange;
 
     function restoreRange() {
       el.content.focus();
@@ -474,7 +491,66 @@
 
     function exec(cmd, val) {
       restoreRange();
-      try { document.execCommand(cmd, false, val || null); } catch (e) { /* abaikan */ }
+      try {
+        if (cmd === 'hiliteColor' || cmd === 'backColor') document.execCommand('styleWithCSS', false, true);
+        document.execCommand(cmd, false, val || null);
+      } catch (e) { /* abaikan */ }
+      saveRange();
+      markDirty();
+      updateWords();
+    }
+
+    function clearHighlight(range) {
+      var targets = [];
+      var walker = document.createTreeWalker(el.content, NodeFilter.SHOW_ELEMENT, null);
+      while (walker.nextNode()) {
+        var n = walker.currentNode;
+        if (!range.intersectsNode(n)) continue;
+        if (n.tagName === 'MARK') { n.style.backgroundColor = 'transparent'; targets.push(n); continue; }
+        if (n.style && n.style.backgroundColor) {
+          n.style.removeProperty('background-color');
+          if (!n.getAttribute('style')) n.removeAttribute('style');
+          targets.push(n);
+        }
+      }
+      el.content.focus();
+      if (targets[0] && targets[0].parentNode) {
+        var caret = document.createRange();
+        caret.selectNodeContents(targets[0]);
+        caret.collapse(false);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(caret);
+        st.range = caret.cloneRange();
+      }
+      return targets.length > 0;
+    }
+
+    function applyHighlight(color) {
+      restoreRange();
+      var sel = window.getSelection();
+      var range = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+      if (!range || range.collapsed) {
+        ui.toast('Pilih teks yang ingin diberi stabilo.', 'error');
+        return;
+      }
+      if (color === 'off') {
+        clearHighlight(range);
+        markDirty();
+        return;
+      }
+      try { document.execCommand('styleWithCSS', false, true); } catch (e) { /* abaikan */ }
+      var ok = false;
+      try { ok = document.execCommand('hiliteColor', false, color); } catch (e) { ok = false; }
+      if (!ok) {
+        try { ok = document.execCommand('backColor', false, color); } catch (e) { ok = false; }
+      }
+      if (!ok) {
+        var span = document.createElement('span');
+        span.style.backgroundColor = color;
+        try { range.surroundContents(span); ok = true; } catch (err) { ok = false; }
+      }
+      if (!ok) ui.toast('Stabilo tidak dapat diterapkan pada pilihan ini.', 'error');
       saveRange();
       markDirty();
       updateWords();
@@ -1173,12 +1249,6 @@
       } catch (err) { ui.toast(err.message, 'error', 6500); }
     }
 
-    /* ---------- media ---------- */
-    async function uploadData(kind, data, name) {
-      var res = await api.call('notes.upload', { kind: kind, data: data, name: name });
-      return res;
-    }
-
     /* ---------- web clip ---------- */
     function openClip() {
       ui.modal({
@@ -1290,305 +1360,6 @@
       return m;
     }
 
-    /* ---------- handwriting ---------- */
-    function openHandwriting() {
-      var m = ui.modal({
-        title: 'Tulisan tangan',
-        subtitle: 'Gunakan mouse, stylus, atau jari. Pilih kertas dan alat tulis.',
-        size: 'lg',
-        body: '<div class="hw-wrap">' +
-          '<div class="hw-tools">' +
-            '<select class="select hw-small" id="hwPaper"><option value="plain">Kertas polos</option><option value="lines">Kertas garis</option><option value="dots">Kertas titik</option></select>' +
-            '<select class="select hw-small" id="hwSize"><option value="2">Tipis</option><option value="3.5" selected>Sedang</option><option value="5">Tebal</option></select>' +
-            '<span class="hw-colors" id="hwColors">' +
-              '<button type="button" class="hw-color is-active" data-color="#1f2937" style="--c:#1f2937"></button>' +
-              '<button type="button" class="hw-color" data-color="#1d4ed8" style="--c:#1d4ed8"></button>' +
-              '<button type="button" class="hw-color" data-color="#c0392b" style="--c:#c0392b"></button>' +
-              '<button type="button" class="hw-color" data-color="#f5a524" style="--c:#f5a524"></button>' +
-            '</span>' +
-            '<span class="hw-tools-sep"></span>' +
-            '<button type="button" class="hw-tool is-active" data-hw-tool="pen">' + ui.icon('pen', 14) + ' Pena</button>' +
-            '<button type="button" class="hw-tool" data-hw-tool="highlighter">' + ui.icon('palette', 14) + ' Stabilo</button>' +
-            '<button type="button" class="hw-tool" data-hw-tool="eraser">' + ui.icon('trash', 14) + ' Hapus</button>' +
-            '<button type="button" class="hw-tool" data-hw-tool="lasso">Lasso</button>' +
-            '<button type="button" class="hw-btn" id="hwUndo">Undo</button>' +
-            '<button type="button" class="hw-btn" id="hwClear">Bersihkan</button>' +
-          '</div>' +
-          '<div class="hw-stage hw-paper-plain" id="hwStage"><canvas id="hwCanvas"></canvas></div>' +
-          '<div class="hw-status" id="hwStatus">Tarik pena untuk mulai menulis.</div>' +
-        '</div>',
-        footer: '<button type="button" class="btn btn-ghost" data-close>Batal</button>' +
-          '<button type="button" class="btn btn-primary" id="hwInsert">Sisipkan gambar</button>',
-        onClose: function () { window.removeEventListener('resize', onResize); },
-        onMount: function (wrap, close) {
-          var stage = wrap.querySelector('#hwStage');
-          var canvas = wrap.querySelector('#hwCanvas');
-          var statusEl = wrap.querySelector('#hwStatus');
-          var ctx2d = canvas.getContext('2d');
-          var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-          var W = 700, H = 440;
-          var strokes = [];
-          var current = null;
-          var tool = 'pen';
-          var color = '#1f2937';
-          var size = 3.5;
-          var selections = [];
-          var lasso = null;
-          var drag = null;
-
-          function setup() {
-            W = Math.max(280, Math.floor(stage.clientWidth));
-            H = Math.max(320, Math.min(520, Math.round(W * 0.62)));
-            canvas.width = Math.round(W * dpr);
-            canvas.height = Math.round(H * dpr);
-            canvas.style.width = W + 'px';
-            canvas.style.height = H + 'px';
-            redraw();
-          }
-
-          function ctxSetup(alpha) {
-            ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx2d.lineCap = 'round';
-            ctx2d.lineJoin = 'round';
-            ctx2d.globalAlpha = alpha == null ? 1 : alpha;
-          }
-
-          function drawStroke(s) {
-            if (!s.points.length) return;
-            var isHi = s.tool === 'highlighter';
-            ctxSetup(isHi ? 0.32 : 1);
-            ctx2d.strokeStyle = s.color;
-            ctx2d.fillStyle = s.color;
-            ctx2d.lineWidth = isHi ? s.size * 3.2 : s.size;
-            ctx2d.beginPath();
-            ctx2d.moveTo(s.points[0].x, s.points[0].y);
-            for (var i = 1; i < s.points.length; i++) ctx2d.lineTo(s.points[i].x, s.points[i].y);
-            if (s.points.length === 1) {
-              ctx2d.arc(s.points[0].x, s.points[0].y, ctx2d.lineWidth / 2, 0, Math.PI * 2);
-              ctx2d.fill();
-            } else {
-              ctx2d.stroke();
-            }
-          }
-
-          function boxOf(points) {
-            var b = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
-            points.forEach(function (p) {
-              b.x1 = Math.min(b.x1, p.x); b.y1 = Math.min(b.y1, p.y);
-              b.x2 = Math.max(b.x2, p.x); b.y2 = Math.max(b.y2, p.y);
-            });
-            return b;
-          }
-
-          function redraw() {
-            ctxSetup(1);
-            ctx2d.clearRect(0, 0, W, H);
-            strokes.forEach(drawStroke);
-            ctx2d.globalAlpha = 1;
-            if (selections.length) {
-              var pts = [];
-              selections.forEach(function (s) { pts = pts.concat(s.points); });
-              var b = boxOf(pts);
-              ctx2d.save();
-              ctx2d.strokeStyle = '#146b5f';
-              ctx2d.setLineDash([5, 4]);
-              ctx2d.lineWidth = 1;
-              ctx2d.strokeRect(b.x1 - 4, b.y1 - 4, b.x2 - b.x1 + 8, b.y2 - b.y1 + 8);
-              ctx2d.restore();
-            }
-            if (lasso && lasso.length > 1) {
-              ctx2d.save();
-              ctx2d.strokeStyle = '#2f6fb3';
-              ctx2d.setLineDash([6, 4]);
-              ctx2d.lineWidth = 1.4;
-              ctx2d.beginPath();
-              ctx2d.moveTo(lasso[0].x, lasso[0].y);
-              lasso.slice(1).forEach(function (p) { ctx2d.lineTo(p.x, p.y); });
-              ctx2d.stroke();
-              ctx2d.restore();
-            }
-          }
-
-          function pos(e) {
-            var r = canvas.getBoundingClientRect();
-            return { x: e.clientX - r.left, y: e.clientY - r.top };
-          }
-
-          function pointInPoly(pt, poly) {
-            var inside = false;
-            for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-              var xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y;
-              if (((yi > pt.y) !== (yj > pt.y)) && (pt.x < (xj - xi) * (pt.y - yi) / (yj - yi) + xi)) inside = !inside;
-            }
-            return inside;
-          }
-
-          function strokeCenter(s) {
-            var b = boxOf(s.points);
-            return { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
-          }
-
-          function eraseAt(p) {
-            var before = strokes.length;
-            strokes = strokes.filter(function (s) {
-              var r = Math.max(size * 3, 10);
-              return !s.points.some(function (pt) {
-                var dx = pt.x - p.x, dy = pt.y - p.y;
-                return dx * dx + dy * dy <= r * r;
-              });
-            });
-            if (strokes.length !== before) redraw();
-          }
-
-          canvas.addEventListener('pointerdown', function (e) {
-            if (e.button !== 0 && e.pointerType === 'mouse') return;
-            e.preventDefault();
-            canvas.setPointerCapture(e.pointerId);
-            var p = pos(e);
-            if (tool === 'lasso') {
-              if (selections.length) {
-                var pts = [];
-                selections.forEach(function (s) { pts = pts.concat(s.points); });
-                var b = boxOf(pts);
-                if (p.x >= b.x1 - 8 && p.x <= b.x2 + 8 && p.y >= b.y1 - 8 && p.y <= b.y2 + 8) {
-                  drag = { p0: p, moved: false };
-                  return;
-                }
-              }
-              lasso = [p];
-              selections = [];
-              redraw();
-              return;
-            }
-            if (tool === 'eraser') { eraseAt(p); return; }
-            current = { tool: tool, color: color, size: size, points: [p] };
-            strokes.push(current);
-            redraw();
-          });
-
-          canvas.addEventListener('pointermove', function (e) {
-            var p = pos(e);
-            if (tool === 'lasso' && lasso && !drag) {
-              lasso.push(p);
-              redraw();
-              return;
-            }
-            if (drag && selections.length) {
-              var dx = p.x - drag.p0.x, dy = p.y - drag.p0.y;
-              if (dx || dy) {
-                selections.forEach(function (s) { s.points.forEach(function (pt) { pt.x += dx; pt.y += dy; }); });
-                drag.p0 = p;
-                drag.moved = true;
-                redraw();
-              }
-              return;
-            }
-            if (tool === 'eraser' && e.buttons === 1) { eraseAt(p); return; }
-            if (!current) return;
-            current.points.push(p);
-            redraw();
-          });
-
-          canvas.addEventListener('pointerup', function (e) {
-            if (tool === 'lasso' && lasso && !drag) {
-              selections = strokes.filter(function (s) { return pointInPoly(strokeCenter(s), lasso); });
-              statusEl.textContent = selections.length ? selections.length + ' goresan dipilih. Tarik untuk memindahkan.' : 'Tidak ada goresan di dalam lasso.';
-              lasso = null;
-              redraw();
-              return;
-            }
-            drag = null;
-            current = null;
-            try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* abaikan */ }
-            statusEl.textContent = strokes.length ? strokes.length + ' goresan.' : 'Tarik pena untuk mulai menulis.';
-          });
-
-          canvas.addEventListener('pointercancel', function () { current = null; drag = null; lasso = null; redraw(); });
-
-          wrap.querySelectorAll('[data-hw-tool]').forEach(function (b) {
-            b.onclick = function () {
-              tool = b.getAttribute('data-hw-tool');
-              wrap.querySelectorAll('[data-hw-tool]').forEach(function (x) { x.classList.toggle('is-active', x === b); });
-              selections = [];
-              lasso = null;
-              redraw();
-              statusEl.textContent = tool === 'lasso' ? 'Lasso: lingkari goresan, lalu tarik untuk memindahkan.' : 'Alat: ' + b.textContent.trim().replace(/\s+/g, ' ');
-            };
-          });
-          wrap.querySelectorAll('.hw-color').forEach(function (b) {
-            b.onclick = function () {
-              color = b.getAttribute('data-color');
-              wrap.querySelectorAll('.hw-color').forEach(function (x) { x.classList.toggle('is-active', x === b); });
-              if (tool === 'eraser' || tool === 'lasso') { tool = 'pen'; wrap.querySelectorAll('[data-hw-tool]').forEach(function (x) { x.classList.toggle('is-active', x.getAttribute('data-hw-tool') === 'pen'); }); }
-            };
-          });
-          wrap.querySelector('#hwSize').onchange = function () { size = Number(this.value) || 3.5; };
-          wrap.querySelector('#hwPaper').onchange = function () {
-            stage.className = 'hw-stage hw-paper-' + this.value;
-            redraw();
-          };
-          wrap.querySelector('#hwUndo').onclick = function () {
-            if (selections.length) { selections = []; redraw(); return; }
-            strokes.pop();
-            redraw();
-          };
-          wrap.querySelector('#hwClear').onclick = function () {
-            strokes = [];
-            selections = [];
-            redraw();
-            statusEl.textContent = 'Kanvas dikosongkan.';
-          };
-
-          function exportDataUrl() {
-            var out = document.createElement('canvas');
-            out.width = canvas.width;
-            out.height = canvas.height;
-            var c = out.getContext('2d');
-            c.fillStyle = '#ffffff';
-            c.fillRect(0, 0, out.width, out.height);
-            c.setTransform(dpr, 0, 0, dpr, 0, 0);
-            c.lineCap = 'round';
-            c.lineJoin = 'round';
-            strokes.forEach(function (s) {
-              var isHi = s.tool === 'highlighter';
-              c.globalAlpha = isHi ? 0.32 : 1;
-              c.strokeStyle = s.color;
-              c.fillStyle = s.color;
-              c.lineWidth = isHi ? s.size * 3.2 : s.size;
-              c.beginPath();
-              c.moveTo(s.points[0].x, s.points[0].y);
-              for (var i = 1; i < s.points.length; i++) c.lineTo(s.points[i].x, s.points[i].y);
-              if (s.points.length === 1) { c.arc(s.points[0].x, s.points[0].y, c.lineWidth / 2, 0, Math.PI * 2); c.fill(); }
-              else c.stroke();
-            });
-            c.globalAlpha = 1;
-            return out.toDataURL('image/png');
-          }
-
-          wrap.querySelector('#hwInsert').onclick = async function () {
-            if (!strokes.length) { statusEl.textContent = 'Kanvas masih kosong.'; return; }
-            var btn = this;
-            ui.busy(btn, true, 'Mengunggah…');
-            try {
-              var data = exportDataUrl();
-              var res = await uploadData('image', data, 'Tulisan tangan');
-              insertHtml('<p><img class="note-drawing" src="' + ui.attr(res.url) + '" alt="Tulisan tangan" /></p><p><br></p>');
-              close();
-              ui.toast('Tulisan tangan disisipkan.', 'success');
-            } catch (err) {
-              ui.busy(btn, false);
-              statusEl.textContent = err.message;
-            }
-          };
-
-          function onResize() { setup(); }
-          window.addEventListener('resize', onResize);
-          setTimeout(setup, 40);
-        }
-      });
-      return m;
-    }
-
     /* ---------- toolbar ---------- */
     function applyTemplate(value) {
       var tpl = TEMPLATES.filter(function (t) { return t.value === value; })[0];
@@ -1612,12 +1383,47 @@
       }
     }
 
+    function insertTableDialog() {
+      ui.modal({
+        title: 'Sisipkan tabel',
+        subtitle: 'Atur jumlah kolom dan baris sesuai kebutuhan.',
+        size: 'sm',
+        body: '<form id="tableForm">' +
+          '<div class="row" style="display:flex;gap:12px">' +
+            '<label class="field" style="flex:1"><span>Jumlah kolom</span><input class="input" name="cols" type="number" min="1" max="10" value="3" inputmode="numeric" /></label>' +
+            '<label class="field" style="flex:1"><span>Jumlah baris data</span><input class="input" name="rows" type="number" min="1" max="20" value="3" inputmode="numeric" /></label>' +
+          '</div>' +
+          '<div class="hint">Baris judul kolom dibuat otomatis di bagian atas.</div>' +
+        '</form>',
+        footer: '<button type="button" class="btn btn-ghost" data-close>Batal</button><button type="button" class="btn btn-primary" id="tableInsert">Sisipkan</button>',
+        onMount: function (wrap, close) {
+          var form = wrap.querySelector('#tableForm');
+          wrap.querySelector('[data-close]').onclick = close;
+          wrap.querySelector('#tableInsert').onclick = function () {
+            var cols = Math.max(1, Math.min(10, parseInt(form.elements.cols.value, 10) || 3));
+            var rows = Math.max(1, Math.min(20, parseInt(form.elements.rows.value, 10) || 3));
+            var head = '<tr>';
+            var body = '';
+            for (var c = 1; c <= cols; c++) head += '<th>Kolom ' + c + '</th>';
+            head += '</tr>';
+            for (var r = 0; r < rows; r++) {
+              body += '<tr>';
+              for (var k = 0; k < cols; k++) body += '<td><br></td>';
+              body += '</tr>';
+            }
+            close();
+            insertHtml('<table class="note-table"><thead>' + head + '</thead><tbody>' + body + '</tbody></table><p><br></p>');
+            ui.toast('Tabel ' + cols + ' kolom × ' + rows + ' baris disisipkan.', 'success');
+          };
+        }
+      });
+    }
+
     function handleCommand(cmd) {
       if (cmd === 'bold') exec('bold');
       else if (cmd === 'italic') exec('italic');
       else if (cmd === 'underline') exec('underline');
       else if (cmd === 'strike') exec('strikeThrough');
-      else if (cmd === 'highlight') exec('hiliteColor', '#fde68a');
       else if (cmd === 'clear') exec('removeFormat');
       else if (cmd === 'ul') { exec('insertUnorderedList'); normalizeListWrappers(); }
       else if (cmd === 'ol') { exec('insertOrderedList'); normalizeListWrappers(); }
@@ -1638,12 +1444,9 @@
           insertHtml('<div class="note-tasks"><div class="note-task" data-task-id="' + uid('tk') + '"><input type="checkbox"><span class="note-task-text">Tugas baru</span></div></div><p><br></p>');
           focusLastTask();
         }
-      } else if (cmd === 'table') {
-        insertHtml('<table class="note-table"><thead><tr><th>Kolom 1</th><th>Kolom 2</th><th>Kolom 3</th></tr></thead>' +
-          '<tbody><tr><td> </td><td> </td><td> </td></tr><tr><td> </td><td> </td><td> </td></tr><tr><td> </td><td> </td><td> </td></tr></tbody></table><p><br></p>');
-      } else if (cmd === 'link') insertLink();
+      } else if (cmd === 'table') insertTableDialog();
+      else if (cmd === 'link') insertLink();
       else if (cmd === 'noteLink') insertNoteLink();
-      else if (cmd === 'draw') openHandwriting();
       else if (cmd === 'clip') openClip();
     }
 
@@ -1661,9 +1464,11 @@
     }
 
     el.toolbar.addEventListener('mousedown', function (e) {
-      if (e.target.closest('button')) e.preventDefault();
+      if (e.target.closest('button')) { saveRange(); e.preventDefault(); }
     });
     el.toolbar.addEventListener('click', function (e) {
+      var hl = e.target.closest('[data-hl]');
+      if (hl) { applyHighlight(hl.getAttribute('data-hl')); return; }
       var b = e.target.closest('[data-cmd]');
       if (!b) return;
       handleCommand(b.getAttribute('data-cmd'));
