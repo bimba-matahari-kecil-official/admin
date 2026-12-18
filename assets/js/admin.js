@@ -1018,6 +1018,20 @@
           });
         }
 
+        var attendancePromise = null;
+        function loadAttendance() {
+          if (attendancePromise) return attendancePromise;
+          var p = call('absensi.list').then(function (attRes) {
+            attendance = attRes.attendance || [];
+            return attendance;
+          });
+          attendancePromise = p.catch(function (err) {
+            attendancePromise = null;
+            throw err;
+          });
+          return attendancePromise;
+        }
+
         function refreshPeriods(preferred) {
           var current = periodSel.value;
           var next = preferred != null ? preferred : current;
@@ -1065,15 +1079,12 @@
         });
         draw();
 
-        async function openPicker() {
+        var prefetchTeacher = teacherList.filter(function (t) { return String(t.status) !== 'nonaktif'; })[0] || teacherList[0];
+        if (prefetchTeacher) loadStudents(String(prefetchTeacher.id)).catch(function () {});
+        loadAttendance().catch(function () {});
+
+        function openPicker() {
           if (!teacherList.length) { ui.toast('Belum ada data pengajar.', 'info'); return; }
-          try {
-            var attRes = await call('absensi.list');
-            attendance = attRes.attendance || [];
-          } catch (err) {
-            ui.toast(err.message || 'Gagal memuat data absensi.', 'error', 6000);
-            return;
-          }
           var activeTeacher = teacherList.filter(function (t) { return String(t.status) !== 'nonaktif'; })[0] || teacherList[0];
           var defaultTid = String(activeTeacher.id);
           ui.modal({
@@ -1161,13 +1172,13 @@
                 loaded = [];
                 box.innerHTML = '<div class="small text-muted">Memuat data siswa…</div>';
                 try {
-                  var list = await loadStudents(selectedTid);
+                  var results = await Promise.all([loadStudents(selectedTid), loadAttendance()]);
                   if (mySeq !== seq) return;
-                  loaded = list;
+                  loaded = results[0];
                   drawSessions();
                 } catch (err) {
                   if (mySeq !== seq) return;
-                  box.innerHTML = ui.empty('users', 'Gagal memuat siswa', err.message || 'Coba lagi.');
+                  box.innerHTML = ui.empty('users', 'Gagal memuat data', err.message || 'Coba lagi.');
                 }
               }
 
