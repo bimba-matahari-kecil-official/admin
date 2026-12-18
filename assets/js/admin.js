@@ -944,22 +944,56 @@
   /* =====================================================
      LAPORAN HARIAN (ADMIN)
      ===================================================== */
+  function adminDayNameOfIso(iso) {
+    var parts = String(iso || '').split('-');
+    if (parts.length !== 3) return '';
+    var d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    return C.HARI[d.getDay()] || '';
+  }
+  function adminSlotsOnDay(s, dayName) {
+    var list = s && Array.isArray(s.slots) ? s.slots.filter(function (sl) { return sl.hari === dayName; }) : [];
+    if (!list.length && s && s.hari === dayName && (s.jamMulai || s.jamSelesai)) {
+      list = [{ slotId: s.slotId || '', hari: s.hari, jamMulai: s.jamMulai || '', jamSelesai: s.jamSelesai || '' }];
+    }
+    return list;
+  }
+
   V.harian = async function (ctx) {
-    var data = await call('harian.list');
+    var results = await Promise.all([call('harian.list'), call('guru.list')]);
+    var data = results[0];
+    var teacherList = results[1].teachers || [];
+    var teacherMap = {};
+    teacherList.forEach(function (t) { teacherMap[String(t.id)] = t; });
+    var teacherOptions = teacherList.map(function (t) {
+      return { id: t.id, label: t.nama + (String(t.status) === 'nonaktif' ? ' (nonaktif)' : '') };
+    });
     var reports = data.reports || [];
-    var periods = Object.keys(reports.reduce(function (acc, r) { acc[String(r.tanggal).slice(0, 7)] = 1; return acc; }, {})).sort().reverse();
+    var attendance = [];
+    var today = todayIso();
+
+    function periodList() {
+      return Object.keys(reports.reduce(function (acc, r) { acc[String(r.tanggal).slice(0, 7)] = 1; return acc; }, {})).sort().reverse();
+    }
+    function periodSelectHtml(selected) {
+      return '<option value="">Semua periode</option>' + periodList().map(function (p) {
+        return '<option value="' + ui.attr(p) + '"' + (p === selected ? ' selected' : '') + '>' + ui.esc(ui.periodeLabel(p)) + '</option>';
+      }).join('');
+    }
+    function studentByIdEnrollment(list, eid) {
+      return list.filter(function (s) { return String(s.enrollmentId) === String(eid); })[0] || null;
+    }
+    var initialPeriod = periodList().indexOf(ui.periodeNow()) !== -1 ? ui.periodeNow() : '';
 
     var html = ui.pageHead({
       eyebrow: 'Pembelajaran',
       title: 'Laporan harian',
-      subtitle: 'Pantau materi, capaian belajar, foto, video, dan paraf pengajar setiap sesi.',
-      actions: '<a class="btn btn-outline" href="#/admin/lpmb" data-route>' + ui.icon('fileCheck', 15) + ' Rapor LPMB</a>'
+      subtitle: 'Pantau materi, capaian belajar, foto, video, dan paraf pengajar setiap sesi. Admin dapat menambah laporan untuk sesi yang sudah diabsen pengajar.',
+      actions: '<button type="button" class="btn btn-primary" id="newReport">' + ui.icon('plus', 15) + ' Tambah laporan</button>' +
+        '<a class="btn btn-outline" href="#/admin/lpmb" data-route>' + ui.icon('fileCheck', 15) + ' Rapor LPMB</a>'
     });
     html += ui.card({
       body: '<div class="data-toolbar"><div class="filter-row">' +
-          '<select class="select" id="dailyPeriod"><option value="">Semua periode</option>' + periods.map(function (p) {
-            return '<option value="' + ui.attr(p) + '"' + (p === ui.periodeNow() ? ' selected' : '') + '>' + ui.esc(ui.periodeLabel(p)) + '</option>';
-          }).join('') + '</select>' +
+          '<select class="select" id="dailyPeriod">' + periodSelectHtml(initialPeriod) + '</select>' +
           '<select class="select" id="dailyChild"><option value="">Semua anak</option>' + S.options(data.filters.children, '') + '</select>' +
         '</div><div class="search-box">' + ui.icon('search', 15) + '<input class="input" id="dailySearch" placeholder="Cari anak, pengajar, materi…" /></div></div>' +
         '<div id="dailyGrid"></div>'
@@ -972,6 +1006,27 @@
         var periodSel = root.querySelector('#dailyPeriod');
         var childSel = root.querySelector('#dailyChild');
         var search = root.querySelector('#dailySearch');
+        var studentCache = {};
+
+        function loadStudents(tid) {
+          if (!tid) return Promise.resolve([]);
+          if (studentCache[tid]) return Promise.resolve(studentCache[tid]);
+          return call('guru.students', { teacherId: tid }).then(function (r) {
+            studentCache[tid] = r.students || [];
+            if (r.teacher) teacherMap[String(tid)] = Object.assign({}, teacherMap[String(tid)] || {}, r.teacher);
+            return studentCache[tid];
+          });
+        }
+
+        function refreshPeriods(preferred) {
+          var current = periodSel.value;
+          var next = preferred != null ? preferred : current;
+          var list = periodList();
+          if (next && list.indexOf(next) === -1) next = '';
+          periodSel.innerHTML = periodSelectHtml(next);
+          periodSel.value = next;
+        }
+
         function draw() {
           var p = periodSel.value, c = childSel.value, q = String(search.value || '').toLowerCase();
           var list = reports.filter(function (r) {
@@ -981,16 +1036,300 @@
             return true;
           });
           if (!list.length) {
-            grid.innerHTML = '<div class="card"><div class="card-body">' + ui.empty('clipboard', 'Belum ada laporan', 'Laporan akan tampil setelah pengajar mengisi aktivitas belajar.') + '</div></div>';
+            grid.innerHTML = '<div class="card"><div class="card-body">' + ui.empty('clipboard', 'Belum ada laporan', 'Laporan akan tampil setelah pengajar atau admin mengisi aktivitas belajar.') + '</div></div>';
             return;
           }
-          grid.innerHTML = '<div class="grid grid-2">' + list.map(function (r) { return S.reportCard(r, { showChild: true }); }).join('') + '</div>';
+          grid.innerHTML = '<div class="grid grid-2">' + list.map(function (r) {
+            return S.reportCard(r, {
+              showChild: true,
+              action: '<button type="button" class="btn btn-outline btn-sm" data-edit-report="' + ui.attr(r.id) + '">' + ui.icon('pencil', 13) + ' Edit</button>'
+            });
+          }).join('') + '</div>';
           S.bindMedia(grid);
         }
+
+        async function reloadReports(preferredPeriod) {
+          var lr = await call('harian.list');
+          reports = lr.reports || [];
+          refreshPeriods(preferredPeriod);
+          draw();
+        }
+
         periodSel.onchange = draw;
         childSel.onchange = draw;
         search.addEventListener('input', ui.debounce(draw, 180));
+        root.querySelector('#newReport').onclick = openPicker;
+        root.addEventListener('click', function (e) {
+          var edit = e.target.closest('[data-edit-report]');
+          if (edit) editReport(edit);
+        });
         draw();
+
+        async function openPicker() {
+          if (!teacherList.length) { ui.toast('Belum ada data pengajar.', 'info'); return; }
+          try {
+            var attRes = await call('absensi.list');
+            attendance = attRes.attendance || [];
+          } catch (err) {
+            ui.toast(err.message || 'Gagal memuat data absensi.', 'error', 6000);
+            return;
+          }
+          var activeTeacher = teacherList.filter(function (t) { return String(t.status) !== 'nonaktif'; })[0] || teacherList[0];
+          var defaultTid = String(activeTeacher.id);
+          ui.modal({
+            title: 'Tambah laporan harian',
+            subtitle: 'Pilih pengajar dan tanggal, lalu pilih sesi yang sudah diabsen hadir oleh pengajar.',
+            size: 'lg',
+            body: '<div class="form-grid">' +
+              '<div class="form-grid two">' +
+                '<div class="field"><label>Pengajar <span class="req">*</span></label><select class="select" id="pickTeacher">' + S.options(teacherOptions, defaultTid) + '</select></div>' +
+                '<div class="field"><label>Tanggal laporan <span class="req">*</span></label><input class="input" type="date" id="pickDate" max="' + ui.attr(today) + '" value="' + ui.attr(today) + '" /></div>' +
+              '</div>' +
+              '<div class="field"><label>Sesi siswa</label><div id="pickSessions" class="stack-sm"></div></div>' +
+              '<div class="hint">Laporan baru hanya dapat ditambahkan jika pengajar sudah mengisi absensi hadir pada sesi tersebut. Laporan yang sudah ada tetap dapat dibuka dan diperbarui.</div>' +
+            '</div>',
+            footer: '<button type="button" class="btn btn-ghost" data-close>Tutup</button>',
+            onMount: function (el, close) {
+              var teacherSel = el.querySelector('#pickTeacher');
+              var dateInput = el.querySelector('#pickDate');
+              var box = el.querySelector('#pickSessions');
+              var selectedTid = defaultTid;
+              var selectedDate = today;
+              var loaded = [];
+              var seq = 0;
+
+              function findReport(s, sl, index) {
+                var recs = reports.filter(function (r) {
+                  return String(r.enrollmentId) === String(s.enrollmentId) && String(r.tanggal).slice(0, 10) === selectedDate;
+                });
+                return recs.filter(function (r) {
+                  var sid = String(r.slotId || '');
+                  return sid ? sid === String(sl.slotId || '') : index === 0;
+                })[0] || null;
+              }
+              function findAttendance(s, sl, index) {
+                var recs = attendance.filter(function (a) {
+                  if (String(a.enrollmentId) !== String(s.enrollmentId)) return false;
+                  if (String(a.tanggal).slice(0, 10) !== selectedDate) return false;
+                  var sid = String(a.slotId || '');
+                  return sid ? sid === String(sl.slotId || '') : index === 0;
+                });
+                var hadir = recs.filter(function (a) { return String(a.status) === 'hadir'; })[0] || null;
+                return { hadir: hadir, rec: hadir || recs[0] || null };
+              }
+              function sessionsForPicker() {
+                var dayName = adminDayNameOfIso(selectedDate);
+                var list = [];
+                loaded.forEach(function (s) {
+                  adminSlotsOnDay(s, dayName).forEach(function (sl, i) {
+                    var att = findAttendance(s, sl, i);
+                    list.push({ s: s, slot: sl, rep: findReport(s, sl, i), att: att.rec, hadir: !!att.hadir });
+                  });
+                });
+                return list;
+              }
+              function drawSessions() {
+                if (!loaded.length) {
+                  box.innerHTML = ui.empty('users', 'Belum ada siswa', 'Pengajar ini belum memiliki siswa bimbingan.');
+                  return;
+                }
+                var dayName = adminDayNameOfIso(selectedDate);
+                var list = sessionsForPicker();
+                if (!list.length) {
+                  box.innerHTML = ui.empty('calendar', 'Tidak ada sesi jadwal', 'Tidak ada sesi jadwal pada ' + dayName + '. Pilih tanggal lain untuk mengisi laporan.');
+                  return;
+                }
+                box.innerHTML = list.map(function (item) {
+                  var s = item.s, sl = item.slot, r = item.rep;
+                  var times = sl.jamMulai + '–' + sl.jamSelesai;
+                  var canFill = !!r || item.hadir;
+                  var attLabel = item.att ? (({ hadir: 'hadir', izin: 'izin', sakit: 'sakit', alpha: 'tanpa keterangan' })[String(item.att.status)] || String(item.att.status)) : '';
+                  var meta = (sl.hari || dayName) + ', ' + times + (s.paketNama ? ' · ' + s.paketNama : '') +
+                    (r ? ' · sudah diisi' : (item.hadir ? ' · sudah absensi' : (item.att ? ' · absensi ' + attLabel : ' · belum absensi')));
+                  var badge = r ? ui.badge('Sudah diisi', 'green')
+                    : (item.hadir ? ui.badge('Sudah absensi', 'teal')
+                    : (item.att ? ui.statusBadge(item.att.status) : ui.badge('Belum absensi', 'gray')));
+                  return '<button type="button" class="list-row" data-pick="' + ui.attr(s.enrollmentId) + '" data-pick-slot="' + ui.attr(sl.slotId || '') + '"' +
+                    (canFill ? '' : ' disabled title="Pengajar belum mengisi absensi hadir untuk sesi ini."') +
+                    ' style="width:100%;background:none;border:0;text-align:left;cursor:' + (canFill ? 'pointer' : 'not-allowed') + ';opacity:' + (canFill ? '1' : '.62') + '">' +
+                    S.photo(s.fotoUrl, s.nama, 'sm') + '<div class="list-main"><b>' + ui.esc(s.nama) + '</b><span>' + ui.esc(meta) + '</span></div>' +
+                    '<div class="list-end">' + badge + (canFill ? ui.icon('chevronRight', 16) : '') + '</div></button>';
+                }).join('');
+              }
+              async function loadForTeacher() {
+                var mySeq = ++seq;
+                loaded = [];
+                box.innerHTML = '<div class="small text-muted">Memuat data siswa…</div>';
+                try {
+                  var list = await loadStudents(selectedTid);
+                  if (mySeq !== seq) return;
+                  loaded = list;
+                  drawSessions();
+                } catch (err) {
+                  if (mySeq !== seq) return;
+                  box.innerHTML = ui.empty('users', 'Gagal memuat siswa', err.message || 'Coba lagi.');
+                }
+              }
+
+              teacherSel.onchange = function () {
+                selectedTid = teacherSel.value;
+                loadForTeacher();
+              };
+              dateInput.onchange = function () {
+                selectedDate = dateInput.value && dateInput.value <= today ? dateInput.value : today;
+                dateInput.value = selectedDate;
+                drawSessions();
+              };
+              el.addEventListener('click', function (ev) {
+                var b = ev.target.closest('[data-pick]');
+                if (!b || b.disabled) return;
+                var eid = b.getAttribute('data-pick');
+                var sid = b.getAttribute('data-pick-slot') || '';
+                var pick = sessionsForPicker().filter(function (x) {
+                  return String(x.s.enrollmentId) === String(eid) && String(x.slot.slotId || '') === sid;
+                })[0];
+                if (!pick) return;
+                if (!pick.rep && !pick.hadir) {
+                  ui.toast('Pengajar belum mengisi absensi hadir untuk sesi ini.', 'info');
+                  return;
+                }
+                close();
+                openReport(pick.s, pick.slot, pick.rep, teacherMap[String(selectedTid)] || null, selectedDate);
+              });
+              el.querySelector('[data-close]').onclick = close;
+              loadForTeacher();
+            }
+          });
+        }
+
+        async function editReport(btn) {
+          var rec = reports.filter(function (x) { return String(x.id) === btn.getAttribute('data-edit-report'); })[0];
+          if (!rec) { ui.toast('Laporan tidak ditemukan.', 'error'); return; }
+          var tid = String(rec.pengajarId || '');
+          var teacher = teacherMap[tid] || { id: tid, nama: rec.pengajarNama || '', ttdUrl: '' };
+          btn.disabled = true;
+          try {
+            var list = tid ? await loadStudents(tid) : [];
+            var st = studentByIdEnrollment(list, rec.enrollmentId);
+            if (!st) {
+              st = {
+                enrollmentId: rec.enrollmentId, id: rec.anakId, pengajarId: tid, nama: rec.anakNama || 'Siswa',
+                paketNama: rec.paketNama || '', jadwalTeks: rec.jadwalTeks || '', slots: []
+              };
+            }
+            var esl = rec.slotId ? ((st.slots || []).filter(function (x) { return String(x.slotId) === String(rec.slotId); })[0] || null) : null;
+            btn.disabled = false;
+            openReport(st, esl, rec, teacher, String(rec.tanggal || today).slice(0, 10));
+          } catch (err) {
+            btn.disabled = false;
+            ui.toast(err.message, 'error', 6000);
+          }
+        }
+
+        function openReport(s, slot, existing, teacher, baseDate) {
+          teacher = teacher || teacherMap[String(existing ? existing.pengajarId : s.pengajarId)] || {};
+          var teacherTtd = teacher.ttdUrl || '';
+          var baseTanggal = existing ? String(existing.tanggal || today).slice(0, 10) : (baseDate || today);
+          var teacherId = existing ? existing.pengajarId : (s.pengajarId || teacher.id || '');
+          var sesiTeks = slot ? (slot.hari + ', ' + slot.jamMulai + '–' + slot.jamSelesai) : ((existing && existing.jadwalTeks) || s.jadwalTeks || 'Jadwal belum diatur');
+          ui.modal({
+            title: existing ? 'Perbarui laporan harian' : 'Input laporan harian',
+            subtitle: s.nama + (teacher.nama ? ' · ' + teacher.nama : '') + ' · ' + sesiTeks,
+            size: 'xl',
+            body: '<form id="dailyForm"><div class="form-grid">' +
+              '<div class="form-grid two">' +
+                '<div class="field"><label>Tanggal <span class="req">*</span></label><input class="input" type="date" id="dailyTanggal" name="tanggal" max="' + ui.attr(today) + '" value="' + ui.attr(baseTanggal) + '" title="Tanggal laporan dapat diubah admin" /></div>' +
+                '<div class="field"><label>Anak</label><input class="input" value="' + ui.attr(s.nama + ' · ' + (s.paketNama || '')) + '" disabled /></div>' +
+              '</div>' +
+              '<div class="field"><label>Jadwal sesi</label><select class="select" id="dailySlot" name="slotId"></select><div class="hint">Pilihan jadwal mengikuti hari pada tanggal laporan.</div></div>' +
+              '<div class="field"><label>Materi pembelajaran <span class="req">*</span></label><textarea class="textarea" name="materi" placeholder="Contoh: Membaca suku kata ba-bi-bu, berhitung penjumlahan 1–10.">' + ui.esc(existing ? existing.materi : '') + '</textarea></div>' +
+              '<div class="field"><label>Capaian belajar <span class="req">*</span></label><textarea class="textarea" name="capaian" placeholder="Jelaskan perkembangan dan capaian anak pada sesi ini.">' + ui.esc(existing ? existing.capaian : '') + '</textarea></div>' +
+              '<div class="field"><label>Catatan tambahan</label><textarea class="textarea" name="catatan" placeholder="Catatan untuk orang tua (opsional).">' + ui.esc(existing ? existing.catatan : '') + '</textarea></div>' +
+              '<div class="form-section"><div class="form-section-title">' + ui.icon('image', 14) + ' Foto kegiatan (maks 3)</div><div class="grid grid-3">' +
+                S.uploadTile('dailyPhoto1', { existing: existing && existing.fotoUrls ? existing.fotoUrls[0] : '', icon: 'camera', title: 'Foto 1', hint: 'Galeri atau kamera, otomatis dikompres' }) +
+                S.uploadTile('dailyPhoto2', { existing: existing && existing.fotoUrls ? existing.fotoUrls[1] : '', icon: 'camera', title: 'Foto 2', hint: 'Galeri atau kamera, otomatis dikompres' }) +
+                S.uploadTile('dailyPhoto3', { existing: existing && existing.fotoUrls ? existing.fotoUrls[2] : '', icon: 'camera', title: 'Foto 3', hint: 'Galeri atau kamera, otomatis dikompres' }) +
+              '</div></div>' +
+              '<div class="form-section"><div class="form-section-title">' + ui.icon('video', 14) + ' Video kegiatan (maks 1)</div><div class="grid grid-2">' +
+                S.uploadTile('dailyVideo1', { existing: existing && existing.videoUrls ? existing.videoUrls[0] : '', video: true, title: 'Video kegiatan', hint: 'Klip pendek, maks 8 MB' }) +
+              '</div><div class="hint">Video maksimal 8 MB per laporan (±30 detik).</div></div>' +
+              S.signaturePanel('dailyParaf', existing ? existing.parafUrl : teacherTtd, 'Paraf digital pengajar') +
+            '</div></form>',
+            footer: '<button type="button" class="btn btn-ghost" data-close>Batal</button><button type="button" class="btn btn-primary" id="dailySave">' + ui.icon('check', 15) + ' Simpan laporan</button>',
+            onMount: function (el, close) {
+              el.querySelector('[data-close]').onclick = close;
+              var form = el.querySelector('#dailyForm');
+              var tanggalInput = el.querySelector('#dailyTanggal');
+              var slotSel = el.querySelector('#dailySlot');
+              var pad = ui.signaturePad(el.querySelector('#dailyParaf'));
+              function refreshSlots(preferred) {
+                var iso = String(tanggalInput.value || baseTanggal || today);
+                var dn = adminDayNameOfIso(iso);
+                var list = adminSlotsOnDay(s, dn);
+                var current = preferred != null ? String(preferred) : String(slotSel.value || '');
+                if (!list.length) {
+                  if (existing && existing.slotId && iso === String(existing.tanggal || '').slice(0, 10)) {
+                    var fbLabel = existing.jadwalTeks || (dn + ' (jadwal laporan)');
+                    slotSel.innerHTML = '<option value="' + ui.attr(existing.slotId) + '">' + ui.esc(fbLabel) + '</option>';
+                  } else {
+                    slotSel.innerHTML = '<option value="">Tanpa jadwal sesi</option>';
+                  }
+                  slotSel.disabled = true;
+                  slotSel.value = slotSel.options[0] ? slotSel.options[0].value : '';
+                  return;
+                }
+                slotSel.innerHTML = list.map(function (sl) {
+                  return '<option value="' + ui.attr(sl.slotId) + '">' + ui.esc(sl.hari + ', ' + sl.jamMulai + '–' + sl.jamSelesai) + '</option>';
+                }).join('');
+                var values = list.map(function (sl) { return String(sl.slotId || ''); });
+                var wanted = current && values.indexOf(String(current)) !== -1 ? String(current) : '';
+                if (!wanted && existing && existing.slotId && iso === String(existing.tanggal || '').slice(0, 10) && values.indexOf(String(existing.slotId)) !== -1) {
+                  wanted = String(existing.slotId);
+                }
+                if (!wanted && slot && slot.slotId && values.indexOf(String(slot.slotId)) !== -1) wanted = String(slot.slotId);
+                if (!wanted) wanted = values[0];
+                slotSel.value = wanted;
+                slotSel.disabled = list.length <= 1;
+              }
+              refreshSlots(existing ? existing.slotId : (slot ? slot.slotId : ''));
+              tanggalInput.addEventListener('change', function () { refreshSlots(''); });
+              el.querySelector('#dailySave').onclick = async function () {
+                var btn = this;
+                var d = ui.serialize(form);
+                if (!d.tanggal) { ui.fieldError(form, 'tanggal', 'Tanggal laporan wajib diisi.'); return; }
+                if (d.tanggal > today) { ui.fieldError(form, 'tanggal', 'Tanggal laporan tidak boleh di masa depan.'); return; }
+                if (!d.materi || d.materi.length < 2) { ui.fieldError(form, 'materi', 'Materi pembelajaran wajib diisi.'); return; }
+                if (!d.capaian || d.capaian.length < 2) { ui.fieldError(form, 'capaian', 'Capaian belajar wajib diisi.'); return; }
+                ui.busy(btn, true, 'Menyimpan…');
+                try {
+                  var foto = [];
+                  for (var i = 1; i <= 3; i++) {
+                    var f = await S.uploadValue('dailyPhoto' + i, existing && existing.fotoUrls ? existing.fotoUrls[i - 1] : '');
+                    if (f) foto.push(f);
+                  }
+                  var video = [];
+                  for (var j = 1; j <= 1; j++) {
+                    var v = await S.uploadValue('dailyVideo' + j, existing && existing.videoUrls ? existing.videoUrls[j - 1] : '');
+                    if (v) video.push(v);
+                  }
+                  var paraf = pad.isEmpty() ? (existing ? existing.parafUrl : teacherTtd) : pad.toDataURL();
+                  await call('harian.save', {
+                    id: existing ? existing.id : '',
+                    enrollmentId: s.enrollmentId,
+                    pengajarId: teacherId,
+                    slotId: slotSel.value || '',
+                    tanggal: d.tanggal || baseTanggal,
+                    materi: d.materi, capaian: d.capaian,
+                    catatan: d.catatan, foto: foto, video: video, paraf: paraf
+                  });
+                  close();
+                  ui.toast('Laporan ' + s.nama + ' disimpan.', 'success');
+                  await reloadReports(String(d.tanggal || baseTanggal).slice(0, 7));
+                } catch (err) { ui.busy(btn, false); ui.toast(err.message, 'error', 6000); }
+              };
+            }
+          });
+        }
       }
     };
   };
@@ -1180,9 +1519,10 @@
 
     function areaHTML() {
       var d = state.data;
+      var q = String(state.q || '').trim().toLowerCase();
       var rows = d.bills.filter(function (b) {
         if (state.status && b.status !== state.status) return false;
-        if (state.q && [b.anakNama, b.ortuNama, b.ortuPhone, b.paketNama].join(' ').toLowerCase().indexOf(state.q) === -1) return false;
+        if (q && [b.anakNama, b.ortuNama, b.ortuPhone, b.paketNama].join(' ').toLowerCase().indexOf(q) === -1) return false;
         return true;
       });
       var body = rows.length ? rows.map(function (b) {
@@ -1233,48 +1573,63 @@
       html: html + area,
       mount: function (root) {
         var areaEl = root.querySelector('#billArea');
+        var applySearch = ui.debounce(function (value) {
+          var next = String(value || '');
+          if (state.q === next) return;
+          state.q = next;
+          draw();
+        }, 200);
         function draw() {
+          var active = document.activeElement;
+          var caret = null;
+          if (active && active.id === 'billSearch' && areaEl.contains(active)) {
+            caret = { start: active.selectionStart, end: active.selectionEnd };
+          }
           areaEl.innerHTML = areaHTML();
-          bindArea();
-        }
-        function bindArea() {
-          var periodSel = areaEl.querySelector('#billPeriod');
-          var statusSel = areaEl.querySelector('#billStatus');
-          var searchEl = areaEl.querySelector('#billSearch');
-          var all = areaEl.querySelector('#billCheckAll');
-          var sendBtn = areaEl.querySelector('#billSendSelected');
-          if (periodSel) periodSel.onchange = function () {
-            BMK.app.navigate('#/admin/biaya?periode=' + encodeURIComponent(this.value), true);
-          };
-          if (statusSel) statusSel.onchange = function () { state.status = this.value; draw(); };
-          if (searchEl) searchEl.addEventListener('input', ui.debounce(function () { state.q = this.value; draw(); }, 200));
-          if (all) all.onchange = function () {
-            Array.prototype.forEach.call(areaEl.querySelectorAll('input[name="billCheck"]'), function (c) { c.checked = all.checked; });
-            updateCount();
-          };
-          if (sendBtn) sendBtn.onclick = function () { sendSelected(); };
-          areaEl.addEventListener('change', function (e) {
-            if (e.target && e.target.name === 'billCheck') updateCount();
-          });
-          areaEl.addEventListener('click', function (e) {
-            var t = e.target.closest('[data-bill-verify],[data-bill-proof],[data-bill-detail],[data-bill-paid],[data-bill-edit],[data-bill-wa]');
-            if (!t) return;
-            var id = t.getAttribute('data-bill-verify') || t.getAttribute('data-bill-proof') || t.getAttribute('data-bill-detail') || t.getAttribute('data-bill-paid') || t.getAttribute('data-bill-edit') || t.getAttribute('data-bill-wa');
-            var bill = state.data.bills.filter(function (b) { return b.id === id; })[0];
-            if (!bill) return;
-            if (t.hasAttribute('data-bill-proof')) { proofModal(bill); return; }
-            if (t.hasAttribute('data-bill-detail')) { verifyModal(bill, false); return; }
-            if (t.hasAttribute('data-bill-verify') || t.hasAttribute('data-bill-paid')) { verifyModal(bill, t.hasAttribute('data-bill-paid')); return; }
-            if (t.hasAttribute('data-bill-edit')) { openBill(bill); return; }
-            if (t.hasAttribute('data-bill-wa')) { sendBills([bill.id]); }
-          });
+          if (caret) {
+            var input = areaEl.querySelector('#billSearch');
+            if (input) {
+              input.focus();
+              try { input.setSelectionRange(caret.start, caret.end); } catch (err) {}
+            }
+          }
         }
         function updateCount() {
           var n = areaEl.querySelectorAll('input[name="billCheck"]:checked').length;
           var el = areaEl.querySelector('#billSelectedCount');
           if (el) el.textContent = n + ' tagihan dipilih';
         }
-        bindArea();
+        areaEl.addEventListener('input', function (e) {
+          if (e.target && e.target.id === 'billSearch') applySearch(e.target.value);
+        });
+        areaEl.addEventListener('change', function (e) {
+          var t = e.target;
+          if (!t) return;
+          if (t.id === 'billPeriod') {
+            BMK.app.navigate('#/admin/biaya?periode=' + encodeURIComponent(t.value), true);
+            return;
+          }
+          if (t.id === 'billStatus') { state.status = t.value; draw(); return; }
+          if (t.id === 'billCheckAll') {
+            Array.prototype.forEach.call(areaEl.querySelectorAll('input[name="billCheck"]'), function (c) { c.checked = t.checked; });
+            updateCount();
+            return;
+          }
+          if (t.name === 'billCheck') updateCount();
+        });
+        areaEl.addEventListener('click', function (e) {
+          if (e.target.closest('#billSendSelected')) { sendSelected(); return; }
+          var t = e.target.closest('[data-bill-verify],[data-bill-proof],[data-bill-detail],[data-bill-paid],[data-bill-edit],[data-bill-wa]');
+          if (!t) return;
+          var id = t.getAttribute('data-bill-verify') || t.getAttribute('data-bill-proof') || t.getAttribute('data-bill-detail') || t.getAttribute('data-bill-paid') || t.getAttribute('data-bill-edit') || t.getAttribute('data-bill-wa');
+          var bill = state.data.bills.filter(function (b) { return b.id === id; })[0];
+          if (!bill) return;
+          if (t.hasAttribute('data-bill-proof')) { proofModal(bill); return; }
+          if (t.hasAttribute('data-bill-detail')) { verifyModal(bill, false); return; }
+          if (t.hasAttribute('data-bill-verify') || t.hasAttribute('data-bill-paid')) { verifyModal(bill, t.hasAttribute('data-bill-paid')); return; }
+          if (t.hasAttribute('data-bill-edit')) { openBill(bill); return; }
+          if (t.hasAttribute('data-bill-wa')) { sendBills([bill.id]); }
+        });
 
         root.querySelector('#billCreate').onclick = function () { openBill(null); };
         root.querySelector('#billGenerate').onclick = function () {
