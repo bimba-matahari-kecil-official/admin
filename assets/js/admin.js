@@ -2132,8 +2132,7 @@
     var html = ui.pageHead({
       eyebrow: 'Sistem',
       title: 'Pengaturan',
-      subtitle: 'Profil Bimba, WhatsApp Fonnte, tagihan, dan seluruh akun pengguna.',
-      actions: '<a class="btn btn-outline" href="' + ui.attr(data.spreadsheetUrl) + '" target="_blank" rel="noopener">' + ui.icon('external', 15) + ' Buka Spreadsheet</a>'
+      subtitle: 'Profil Bimba, WhatsApp Fonnte, tagihan, dan seluruh akun pengguna.'
     });
     if (data.defaultPasswordWarning) {
       html += '<div class="alert alert-warning mb-16">' + ui.icon('shield', 16) + '<span>Kata sandi admin masih <b>admin123</b>. Ganti melalui tombol edit pada akun admin di tabel bawah.</span></div>';
@@ -2189,7 +2188,7 @@
         '<div class="small text-muted">Memeriksa Google Drive…</div>' +
       '</div></section>' +
       '<section class="card"><div class="card-head"><div><h2>Informasi sistem</h2></div></div><div class="card-body">' +
-        '<div class="info-list"><div class="info-item"><div class="ii-label">Database</div><div class="ii-value"><a href="' + ui.attr(data.spreadsheetUrl) + '" target="_blank" rel="noopener">Google Sheets</a></div></div>' +
+        '<div class="info-list"><div class="info-item"><div class="ii-label">Database</div><div class="ii-value">Google Sheets</div></div>' +
         '<div class="info-item"><div class="ii-label">Frontend</div><div class="ii-value">GitHub Pages</div></div>' +
         '<div class="info-item"><div class="ii-label">Total akun</div><div class="ii-value">' + usersData.users.length + ' akun</div></div></div>' +
         '<div class="alert alert-info mt-16">' + ui.icon('shield', 16) + '<span>Gunakan kata sandi kuat dan unik. Sesi aktif berlaku 7 hari. Menonaktifkan akun langsung mengakhiri sesinya.</span></div>' +
@@ -2256,14 +2255,16 @@
           if (b >= 1024) return Math.round(b / 1024) + ' KB';
           return b + ' B';
         }
-        function storageRow(label, value) {
-          return '<div class="info-item"><div class="ii-label">' + ui.esc(label) + '</div><div class="ii-value">' + value + '</div></div>';
+        function storageMetric(label, value, icon, tone) {
+          return '<div class="storage-metric"><span class="storage-metric-ic' + (tone ? ' ' + tone : '') + '">' + ui.icon(icon, 14) + '</span>' +
+            '<div class="storage-metric-info"><span class="storage-metric-label">' + ui.esc(label) + '</span><b class="storage-metric-value">' + value + '</b></div></div>';
         }
         function renderStorage(d) {
           var drive = d.drive || {};
           var uploads = d.uploads || { files: 0, bytes: 0 };
           var media = d.media || {};
           var orphans = d.orphans || { files: 0, bytes: 0, sample: [] };
+          var rootName = d.rootName || 'Bimba Matahari Kecil - Uploads';
           var pct = drive.maxBytes ? Math.min(100, Math.round(drive.usedBytes / drive.maxBytes * 100)) : 0;
           var tone = pct >= 85 ? 'red' : (pct >= 60 ? 'amber' : '');
           if (storageBadge) {
@@ -2272,26 +2273,42 @@
           }
           var html = '';
           if (drive.maxBytes) {
-            html += '<div class="row-between" style="margin-bottom:6px"><span class="small bold">Kuota Google Drive</span><span class="small text-muted">' + sizeText(drive.usedBytes) + ' / ' + sizeText(drive.maxBytes) + ' (' + pct + '%)</span></div>' + ui.progress(pct, tone);
+            var sisa = Math.max(0, Number(drive.maxBytes) - Number(drive.usedBytes));
+            html += '<div class="storage-quota">' +
+              '<div class="storage-quota-top"><div><div class="storage-quota-label">Terpakai</div><div class="storage-quota-used">' + sizeText(drive.usedBytes) + '</div></div>' +
+              '<div class="storage-quota-total">dari total<b>' + sizeText(drive.maxBytes) + '</b></div></div>' +
+              ui.progress(pct, tone) +
+              '<div class="storage-quota-note"><span>Sisa kuota</span><span><b>' + sizeText(sisa) + '</b></span></div></div>';
           } else {
             html += '<div class="note-box">Kuota Drive tidak dapat dibaca otomatis. Ukuran folder unggahan: <b>' + sizeText(uploads.bytes) + '</b>.</div>';
           }
-          html += '<div class="info-list mt-16">' +
-            storageRow('Folder unggahan' + (d.rootName ? ' (' + d.rootName + ')' : ''),
-              d.rootMissing ? '<b>Tidak ditemukan</b>' : '<b>' + sizeText(uploads.bytes) + '</b> · ' + (uploads.files || 0) + ' berkas' + (uploads.truncated ? ' (dibatasi)' : '')) +
-            storageRow('Foto laporan', (media.fotoLaporan || 0) + ' foto') +
-            storageRow('Video laporan', (media.videoLaporan || 0) + ' video') +
-            storageRow('Foto absensi', (media.absensi || 0) + ' foto') +
-            storageRow('Bukti pembayaran', (media.bukti || 0) + ' berkas') +
-            storageRow('Berkas yatim', d.rootMissing ? '—' : '<b>' + (orphans.files || 0) + '</b> · ' + sizeText(orphans.bytes)) +
+          html += '<div class="storage-folder-main' + (d.rootMissing ? ' missing' : '') + '">' +
+            '<span class="storage-folder-ic">' + ui.icon(d.rootMissing ? 'alert' : 'folder', 16) + '</span>' +
+            '<div class="storage-folder-info"><span>Folder unggahan</span><b title="' + ui.attr(rootName) + '">' + ui.esc(rootName) + '</b></div>' +
+            '<div class="storage-folder-stat">' + (d.rootMissing ? '<b>Tidak ditemukan</b>'
+              : '<b>' + sizeText(uploads.bytes) + '</b><span>' + (uploads.files || 0) + ' berkas' + (uploads.truncated ? ' (dibatasi)' : '') + '</span>') + '</div>' +
+            '</div>';
+          html += '<div class="storage-metrics">' +
+            storageMetric('Foto laporan', (media.fotoLaporan || 0) + ' foto', 'image', '') +
+            storageMetric('Foto absensi', (media.absensi || 0) + ' foto', 'camera', 'sun') +
+            storageMetric('Video laporan', (media.videoLaporan || 0) + ' video', 'video', 'blue') +
+            storageMetric('Bukti pembayaran', (media.bukti || 0) + ' berkas', 'wallet', 'green') +
+            '</div>';
+          html += '<div class="storage-orphan' + (d.rootMissing ? ' missing' : (orphans.files ? ' has-orphan' : '')) + '">' +
+            '<span class="storage-orphan-ic">' + ui.icon(d.rootMissing || orphans.files ? 'alert' : 'checkCircle', 15) + '</span>' +
+            '<div class="storage-orphan-info"><span>Berkas yatim</span><b>' + (d.rootMissing ? '—' : (orphans.files || 0) + ' berkas · ' + sizeText(orphans.bytes)) + '</b></div>' +
+            (d.rootMissing ? '<span class="storage-orphan-tag">Belum dipindai</span>'
+              : (orphans.files ? '<span class="storage-orphan-tag">Perlu dibersihkan</span>' : '<span class="storage-orphan-tag">Aman</span>')) +
             '</div>';
           if (d.rootMissing) {
-            html += '<div class="alert alert-warning mt-16">' + ui.icon('alert', 16) + '<span>Folder unggahan <b>' + ui.esc(d.rootName || 'Bimba Matahari Kecil - Uploads') + '</b> tidak ditemukan di Google Drive. Rincian folder dan berkas yatim belum dapat dipindai.</span></div>';
+            html += '<div class="alert alert-warning mt-16">' + ui.icon('alert', 16) + '<span>Folder unggahan <b>' + ui.esc(rootName) + '</b> tidak ditemukan di Google Drive. Rincian folder dan berkas yatim belum dapat dipindai.</span></div>';
           }
           if (d.folders && d.folders.length) {
-            html += '<div class="small bold mt-16">Rincian folder</div><div class="info-list mt-8">' + d.folders.map(function (f) {
-              return storageRow(f.name, sizeText(f.bytes) + ' · ' + f.files + ' berkas');
-            }).join('') + '</div>';
+            html += '<div class="storage-section-title"><b>Rincian folder</b><span>' + d.folders.length + ' folder</span></div>' +
+              '<div class="storage-folder-grid">' + d.folders.map(function (f) {
+                return '<div class="storage-folder-item"><span class="storage-folder-dot">' + ui.icon('folder', 12) + '</span>' +
+                  '<div><b>' + ui.esc(f.name) + '</b><em>' + sizeText(f.bytes) + ' · ' + f.files + ' berkas</em></div></div>';
+              }).join('') + '</div>';
           }
           if (d.cleaned) {
             html += '<div class="alert alert-success mt-16">' + ui.icon('checkCircle', 16) + '<span>Berkas yatim dihapus: <b>' + d.cleaned.files + '</b> (' + sizeText(d.cleaned.bytes) + ').' +
@@ -2300,13 +2317,14 @@
             html += '<div class="alert alert-warning mt-16">' + ui.icon('alert', 16) + '<span>Ada <b>' + orphans.files + '</b> berkas yatim (' + sizeText(orphans.bytes) + '). Berkas dianggap yatim bila tidak dipakai data mana pun dan lebih tua dari ' + (d.retentionDays || 300) + ' hari.</span></div>';
           }
           if (orphans.sample && orphans.sample.length) {
-            html += '<div class="hint">Contoh: ' + ui.esc(orphans.sample.slice(0, 4).join(', ')) + '</div>';
+            html += '<div class="hint mt-8">Contoh: ' + ui.esc(orphans.sample.slice(0, 4).join(', ')) + '</div>';
           }
-          html += '<div class="row mt-16" style="flex-wrap:wrap">' +
-            '<button type="button" class="btn btn-outline btn-sm" id="storageScan">' + ui.icon('search', 14) + ' Cek ulang</button>' +
+          html += '<div class="storage-foot"><div class="storage-foot-actions">' +
+            '<button type="button" class="btn btn-outline btn-sm" id="storageScan">' + ui.icon('refresh', 14) + ' Cek ulang</button>' +
             (orphans.files ? '<button type="button" class="btn btn-danger btn-sm" id="storageClean">' + ui.icon('trash', 14) + ' Hapus berkas yatim</button>' : '') +
             '</div>' +
-            '<div class="hint">Pemeriksaan terakhir: ' + ui.esc(d.scanAt ? ui.tanggalWaktu(d.scanAt) : '—') + (d.lastScan && d.lastScan.clean && d.lastScan.at ? ' · pembersihan: ' + ui.esc(ui.tanggalWaktu(d.lastScan.at)) : '') + '</div>';
+            '<div class="storage-scan-time">' + ui.icon('clock', 12) + '<span>Pemeriksaan terakhir: ' + ui.esc(d.scanAt ? ui.tanggalWaktu(d.scanAt) : '—') +
+              (d.lastScan && d.lastScan.clean && d.lastScan.at ? ' · pembersihan: ' + ui.esc(ui.tanggalWaktu(d.lastScan.at)) : '') + '</span></div></div>';
           bodySet(html);
         }
         function bodySet(html) {
