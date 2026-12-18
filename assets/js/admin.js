@@ -2277,13 +2277,17 @@
             html += '<div class="note-box">Kuota Drive tidak dapat dibaca otomatis. Ukuran folder unggahan: <b>' + sizeText(uploads.bytes) + '</b>.</div>';
           }
           html += '<div class="info-list mt-16">' +
-            storageRow('Folder unggahan' + (d.rootName ? ' (' + d.rootName + ')' : ''), '<b>' + sizeText(uploads.bytes) + '</b> · ' + (uploads.files || 0) + ' berkas' + (uploads.truncated ? ' (dibatasi)' : '')) +
+            storageRow('Folder unggahan' + (d.rootName ? ' (' + d.rootName + ')' : ''),
+              d.rootMissing ? '<b>Tidak ditemukan</b>' : '<b>' + sizeText(uploads.bytes) + '</b> · ' + (uploads.files || 0) + ' berkas' + (uploads.truncated ? ' (dibatasi)' : '')) +
             storageRow('Foto laporan', (media.fotoLaporan || 0) + ' foto') +
             storageRow('Video laporan', (media.videoLaporan || 0) + ' video') +
             storageRow('Foto absensi', (media.absensi || 0) + ' foto') +
             storageRow('Bukti pembayaran', (media.bukti || 0) + ' berkas') +
-            storageRow('Berkas yatim', '<b>' + (orphans.files || 0) + '</b> · ' + sizeText(orphans.bytes)) +
+            storageRow('Berkas yatim', d.rootMissing ? '—' : '<b>' + (orphans.files || 0) + '</b> · ' + sizeText(orphans.bytes)) +
             '</div>';
+          if (d.rootMissing) {
+            html += '<div class="alert alert-warning mt-16">' + ui.icon('alert', 16) + '<span>Folder unggahan <b>' + ui.esc(d.rootName || 'Bimba Matahari Kecil - Uploads') + '</b> tidak ditemukan di Google Drive. Rincian folder dan berkas yatim belum dapat dipindai.</span></div>';
+          }
           if (d.folders && d.folders.length) {
             html += '<div class="small bold mt-16">Rincian folder</div><div class="info-list mt-8">' + d.folders.map(function (f) {
               return storageRow(f.name, sizeText(f.bytes) + ' · ' + f.files + ' berkas');
@@ -2293,7 +2297,7 @@
             html += '<div class="alert alert-success mt-16">' + ui.icon('checkCircle', 16) + '<span>Berkas yatim dihapus: <b>' + d.cleaned.files + '</b> (' + sizeText(d.cleaned.bytes) + ').' +
               (d.cleaned.failed ? ' Gagal: ' + d.cleaned.failed + '.' : '') + (d.cleaned.remaining ? ' Tersisa ' + d.cleaned.remaining + ' berkas, jalankan lagi.' : '') + '</span></div>';
           } else if (orphans.files) {
-            html += '<div class="alert alert-warning mt-16">' + ui.icon('alert', 16) + '<span>Ada <b>' + orphans.files + '</b> berkas yatim (' + sizeText(orphans.bytes) + '). Berkas dianggap yatim bila tidak dipakai data mana pun dan lebih tua dari ' + (d.retentionDays || 30) + ' hari.</span></div>';
+            html += '<div class="alert alert-warning mt-16">' + ui.icon('alert', 16) + '<span>Ada <b>' + orphans.files + '</b> berkas yatim (' + sizeText(orphans.bytes) + '). Berkas dianggap yatim bila tidak dipakai data mana pun dan lebih tua dari ' + (d.retentionDays || 300) + ' hari.</span></div>';
           }
           if (orphans.sample && orphans.sample.length) {
             html += '<div class="hint">Contoh: ' + ui.esc(orphans.sample.slice(0, 4).join(', ')) + '</div>';
@@ -2314,7 +2318,7 @@
           if (cleanBtn) cleanBtn.onclick = function () {
             ui.confirm({
               title: 'Hapus berkas yatim?',
-              message: 'Berkas di folder unggahan yang tidak dipakai data mana pun dan lebih tua dari 30 hari akan dipindahkan ke Trash Drive. Tidak ada data laporan yang terdampak.',
+              message: 'Berkas di folder unggahan yang tidak dipakai data mana pun dan lebih tua dari 300 hari akan dipindahkan ke Trash Drive. Tidak ada data laporan yang terdampak.',
               confirmText: 'Hapus',
               tone: 'danger'
             }).then(function (yes) { if (yes) loadStorage(true); });
@@ -2324,7 +2328,7 @@
           if (storageBody) storageBody.innerHTML = '<div class="small text-muted">Memeriksa Google Drive… proses ini bisa memakan waktu.</div>';
           if (clean) ui.toast('Membersihkan berkas yatim…', 'info');
           try {
-            var payload = clean ? await call('settings.storageCleanup', { retentionDays: 30, clean: true }) : await call('settings.storage');
+            var payload = clean ? await call('settings.storageCleanup', { retentionDays: 300, clean: true }) : await call('settings.storage');
             renderStorage(payload);
             if (clean) {
               if (payload.cleaned && payload.cleaned.files) ui.toast('Terhapus ' + payload.cleaned.files + ' berkas (' + sizeText(payload.cleaned.bytes) + ').', 'success', 6000);
